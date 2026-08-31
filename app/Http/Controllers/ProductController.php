@@ -2,15 +2,22 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\ProductsExport;
 use App\Models\Branch;
 use App\Models\Category;
 use App\Models\Country;
 use App\Models\Product;
-use App\Models\ProductImage;
 use App\Models\ProductEditLog;
+use App\Models\ProductImage;
 use App\Models\ProductSpecificationValue;
+use App\Models\ProductWorkflow;
+use App\Models\ProductWorkflowAction;
 use App\Models\Specification;
 use App\Models\Status;
+use App\Models\Workflow;
+use App\Models\WorkflowStep;
+use App\Services\OnlineProductExportDataService;
+use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -19,22 +26,95 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Maatwebsite\Excel\Facades\Excel;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
 class ProductController extends Controller
 {
+    private const ONLINE_REQUIRED_SPECIFICATIONS = ['Weight', 'Length', 'Width', 'Height', 'Size'];
+
+    private const STAND_REQUIRED_SPECIFICATIONS = ['Weight'];
+
+    private const DEFAULT_DESCRIPTION_MM = 'PRO 1 Global Home Center မှ အရည်အသွေးကောင်းမွန် သော ပစ္စည်းများကိုသာ ပစ္စည်းမှန်စျေးနှုန်းမှန်ကန်စွာ ရောင်းချသဖြင့် ယုံကြည်စိတ်ချစွာ ၀ယ်ယူနိုင်ပါသည်။';
+
+    private const DEFAULT_DESCRIPTION_EN = 'Shop for variety of high quality products with reasonable price at PRO 1 Global, leading provider for construction and home improvement products.';
+
     /**
      * Display a listing of the resource.
      */
     public function index(Request $request)
     {
+        return $this->productList($request);
+    }
+
+    /**
+     * Display products assigned to one workflow on a dedicated page.
+     */
+    public function workflowProducts(Request $request, string $channel)
+    {
+        abort_unless(in_array($channel, ['stand', 'online'], true), 404);
+
+        return $this->productList($request, $channel);
+    }
+
+    private function productList(Request $request, ?string $workflowChannel = null, ?OnlineProductExportDataService $exportDataService = null)
+    {
+        $exportDataService ??= app(OnlineProductExportDataService::class);
+
         $keyword = trim((string) $request->query('keyword', ''));
         $statusId = $request->query('status_id');
         $brand = trim((string) $request->query('brand', ''));
+        $stage = trim((string) $request->query('stage', ''));
+        $onlineMonth = trim((string) $request->query('online_month', ''));
+        $categoryId = $request->query('category_id');
+        $allowedStages = ['ongoing', 'checked', 'exported', 'finished'];
+
+        $hasSearchFilters = $keyword !== ''
+            || filled($statusId)
+            || $brand !== ''
+            || in_array($stage, $allowedStages, true)
+            || ($workflowChannel === 'online' && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $onlineMonth))
+            || $categoryId;
+
         $currentBranchId = $request->user()->branch_id;
         $currentBranch = $request->user()->branch;
+        $activeBranchCount = $workflowChannel === 'stand'
+            ? Branch::where('status_id', 3)->count()
+            : 0;
+        $productListTitle = match ($workflowChannel) {
+            'stand' => 'Stand Products',
+            'online' => 'Online Products',
+            default => 'All Products',
+        };
 
         $productsQuery = Product::with(['country', 'status', 'user'])
+            ->when($workflowChannel, function ($query) use ($workflowChannel) {
+                $query->whereExists(function ($query) use ($workflowChannel) {
+                    $query->selectRaw('1')
+                        ->from('product_workflows')
+                        ->join('workflows', 'workflows.id', '=', 'product_workflows.workflow_id')
+                        ->whereColumn('product_workflows.product_id', 'products.id')
+                        ->where('workflows.slug', 'like', '%'.$workflowChannel.'%');
+                });
+            })
+            ->when($workflowChannel && ! $hasSearchFilters, function ($query) use ($workflowChannel, $request) {
+                $userId = auth()->id();
+                $isStandViewer = $workflowChannel === 'stand'
+                    && $request->user()->hasRoles(['Viewer']);
+
+                $query->where(function ($query) use ($userId, $isStandViewer) {
+                    $query->where('user_id', $userId)
+                        ->orWhere(function ($query) {
+                            $query->canAction();
+                        });
+
+                    if ($isStandViewer) {
+                        $query->orWhere(function ($query) {
+                            $query->visibleToStandViewerAfterChecked();
+                        });
+                    }
+                });
+            })
             ->when($currentBranchId, function ($query) use ($currentBranchId) {
                 $query->withMax([
                     'printRecords as current_branch_last_printed_at' => fn ($query) => $query
@@ -47,6 +127,28 @@ class ProductController extends Controller
                         ->where('status', 'printed'),
                 ], 'product_version');
             })
+            ->when($workflowChannel === 'stand', function ($query) {
+                $query->selectSub(
+                    DB::table('product_print_records')
+                        ->join('branches', 'branches.id', '=', 'product_print_records.branch_id')
+                        ->selectRaw('COUNT(DISTINCT product_print_records.branch_id)')
+                        ->whereColumn('product_print_records.product_id', 'products.id')
+                        ->whereColumn('product_print_records.product_version', 'products.print_version')
+                        ->where('product_print_records.status', 'printed')
+                        ->whereNotNull('product_print_records.branch_id')
+                        ->where('branches.status_id', 3),
+                    'all_branch_printed_count'
+                );
+            })
+            ->when($workflowChannel === 'online', function ($query) {
+                $query->selectSub(
+                    DB::table('product_workflow_actions')
+                        ->selectRaw('MAX(created_at)')
+                        ->whereColumn('product_workflow_actions.product_id', 'products.id')
+                        ->whereIn('product_workflow_actions.action', ['export', 'exported']),
+                    'exported_at'
+                );
+            })
             ->when($keyword !== '', function ($query) use ($keyword) {
                 $query->where(function ($query) use ($keyword) {
                     $query->where('product_code', 'like', '%'.$keyword.'%')
@@ -55,19 +157,50 @@ class ProductController extends Controller
             })
             ->when(filled($statusId), fn ($query) => $query->where('status_id', $statusId))
             ->when($brand !== '', fn ($query) => $query->where('brand', $brand))
-            ->when(!auth()->user()->can('viewany',Product::class), fn ($query) => $query->where('status_id', 1))
+            ->when(
+                in_array($stage, $allowedStages, true),
+                fn ($query) => $query->where('stage', $stage)
+            )
+            ->when(
+                $workflowChannel === 'online' && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $onlineMonth),
+                fn ($query) => $query
+                    ->whereYear('online_date', (int) substr($onlineMonth, 0, 4))
+                    ->whereMonth('online_date', (int) substr($onlineMonth, 5, 2)),
+            )
+            ->when(filled($categoryId), fn ($query) => $query->where('category_id', $categoryId))
+            ->when(! auth()->user()->can('viewany', Product::class), fn ($query) => $query->where('status_id', 1))
             ->orderByDesc('id');
 
         $products = $productsQuery
             ->paginate(15)
             ->withQueryString();
 
+        if ($request->document_search == 'Export') {
+            $products = $productsQuery->where('stage', 'checked')
+                ->get();
+            $preproducts = $exportDataService->prepare($products);
+            $this->recordOnlineExportWorkflowActions($request, $products);
+
+            return Excel::download(
+                new ProductsExport($preproducts),
+                'online-products-'.now()->format('Y-m-d').'.xlsx'
+            );
+        }
+
         $statuses = Status::whereIn('id', [1, 2])
+            ->orderBy('id')
+            ->get(['id', 'name']);
+
+        $categories = Category::where('status_id', 3)
             ->orderBy('id')
             ->get(['id', 'name']);
 
         if ($statuses->isEmpty()) {
             $statuses = Status::orderBy('id')->get(['id', 'name']);
+        }
+
+        if ($categories->isEmpty()) {
+            $categories = Category::orderBy('id')->get(['id', 'name']);
         }
 
         $brands = Product::query()
@@ -77,7 +210,17 @@ class ProductController extends Controller
             ->orderBy('brand')
             ->pluck('brand');
 
-        return view('products.index', compact('products', 'statuses', 'brands', 'currentBranch', 'currentBranchId'));
+        return view('products.index', compact(
+            'products',
+            'statuses',
+            'brands',
+            'currentBranch',
+            'currentBranchId',
+            'workflowChannel',
+            'productListTitle',
+            'categories',
+            'activeBranchCount'
+        ));
     }
 
     public function catalog(Request $request)
@@ -154,7 +297,9 @@ class ProductController extends Controller
      */
     public function create()
     {
-            $this->authorize('create',Product::class);
+        $this->authorize('create', Product::class);
+        $defaultDescriptionMm = self::DEFAULT_DESCRIPTION_MM;
+        $defaultDescriptionEn = self::DEFAULT_DESCRIPTION_EN;
 
         $categories = Category::where('status_id', 3)
             ->orderBy('name')
@@ -185,7 +330,23 @@ class ProductController extends Controller
             ->pluck('brand')
             ->values();
 
-        return view('products.create', compact('categories', 'statuses', 'countries', 'specifications', 'brands'));
+        $workflows = Workflow::query()
+            ->where(function ($query) {
+                $query->where('status_id', 1)->orWhereNull('status_id');
+            })
+            ->orderBy('id')
+            ->get(['id', 'name', 'slug']);
+
+        return view('products.create', compact(
+            'categories',
+            'statuses',
+            'countries',
+            'specifications',
+            'brands',
+            'workflows',
+            'defaultDescriptionMm',
+            'defaultDescriptionEn',
+        ));
     }
 
     /**
@@ -193,7 +354,14 @@ class ProductController extends Controller
      */
     public function store(Request $request)
     {
-            $this->authorize('create',Product::class);
+        $this->authorize('create', Product::class);
+        $defaultDescriptionMm = self::DEFAULT_DESCRIPTION_MM;
+        $defaultDescriptionEn = self::DEFAULT_DESCRIPTION_EN;
+
+        $selectedWorkflowSlug = Workflow::whereKey($request->input('workflow_id'))->value('slug');
+        $requiresMainImage = Str::contains(strtolower((string) $selectedWorkflowSlug), 'stand');
+        $requiresOnlineDate = Str::contains(strtolower((string) $selectedWorkflowSlug), 'online');
+        $minimumOnlineDate = now()->startOfMonth()->toDateString();
 
         $validated = $request->validate([
             'product_code' => ['required', 'string', 'max:255', 'unique:products,product_code'],
@@ -206,16 +374,62 @@ class ProductController extends Controller
             'country_of_origin' => ['required', 'string', 'max:255'],
             'website_url' => ['nullable', 'url', 'max:2000'],
             'description' => ['nullable', 'string', 'max:2000'],
-            'main_image' => ['required', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
+            'description_en' => ['nullable', 'string', 'max:2000'],
+            'main_image' => [$requiresMainImage ? 'required' : 'nullable', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
             'thumbnail_image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'brand_icon' => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
-            'specifications' => ['required', 'array', 'min:1', 'max:10'],
+            'online_date' => [$requiresOnlineDate ? 'required' : 'nullable', 'date_format:Y-m-d', 'after_or_equal:'.$minimumOnlineDate],
+            'specifications' => [
+                'required',
+                'array',
+                'min:1',
+                function (string $attribute, mixed $value, \Closure $fail) use ($request, $requiresMainImage, $requiresOnlineDate) {
+                    $isStandOnly = Workflow::whereKey($request->input('workflow_id'))
+                        ->where('slug', 'stand-only')
+                        ->exists();
+
+                    if ($isStandOnly && is_array($value) && count($value) > 10) {
+                        $fail('Stand Only workflow allows a maximum of 10 specifications.');
+                    }
+
+                    if (($requiresMainImage || $requiresOnlineDate) && is_array($value)) {
+                        $submittedNames = collect($value)
+                            ->pluck('name')
+                            ->map(fn ($name) => Str::lower(Str::squish((string) $name)));
+                        $requiredSpecifications = collect($requiresOnlineDate ? self::ONLINE_REQUIRED_SPECIFICATIONS : [])
+                            ->merge($requiresMainImage ? self::STAND_REQUIRED_SPECIFICATIONS : [])
+                            ->unique();
+                        $missing = $requiredSpecifications
+                            ->reject(fn ($name) => $submittedNames->contains(Str::lower($name)));
+
+                        if ($missing->isNotEmpty()) {
+                            $fail('This workflow requires these specifications: '.$missing->implode(', ').'.');
+                        }
+                    }
+                },
+            ],
             'specifications.*.name' => ['required', 'string', 'max:255'],
             'specifications.*.value' => ['required', 'string', 'max:255'],
+            'workflow_id' => [
+                'required',
+                'integer',
+                'exists:workflows,id',
+                function (string $attribute, mixed $value, \Closure $fail) {
+                    if (! WorkflowStep::where('workflow_id', $value)->exists()) {
+                        $fail('The selected workflow does not have any steps.');
+                    }
+                },
+            ],
         ]);
 
         $user = Auth::user();
         $user_id = $user->id;
+        $firstWorkflowStep = WorkflowStep::where('workflow_id', $validated['workflow_id'])
+            ->orderBy('step_no')
+            ->orderBy('id')
+            ->firstOrFail();
+        $description = trim((string) $request->input('description', '')).$defaultDescriptionMm;
+        $descriptionEn = trim((string) $request->input('description_en', '')).$defaultDescriptionEn;
 
         $specificationRows = collect($request->input('specifications', []))
             ->map(function ($row) {
@@ -239,12 +453,23 @@ class ProductController extends Controller
                 'model' => $request['model'] ?? '',
                 'country_of_origin' => $request['country_of_origin'] ?? '',
                 'website_url' => $request['website_url'] ?? '',
-                'description' => $request['description'] ?? '',
+                'description' => filled($description) ? $description : self::DEFAULT_DESCRIPTION_MM,
+                'description_en' => filled($descriptionEn) ? $descriptionEn : self::DEFAULT_DESCRIPTION_EN,
                 'status_id' => $request['status_id'] ?? null,
                 'category_id' => $request['category_id'] ?? null,
                 'user_id' => $request->user()?->id,
                 'product_name' => $request['product_name'],
+                'online_date' => $requiresOnlineDate
+                    ? Carbon::createFromFormat('Y-m-d', $validated['online_date'])->startOfMonth()->toDateString()
+                    : null,
             ]);
+
+            $productWorkflow = new ProductWorkflow;
+            $productWorkflow->product_id = $product->id;
+            $productWorkflow->workflow_id = $validated['workflow_id'];
+            $productWorkflow->current_step_id = $firstWorkflowStep->id;
+            $productWorkflow->status = 'ongoing';
+            $productWorkflow->save();
 
             foreach ($specificationRows as $row) {
                 $specificationName = Str::of($row['name'])->squish()->toString();
@@ -268,8 +493,8 @@ class ProductController extends Controller
             }
 
             // Start Single Image Upload
-            if (file_exists($request['main_image'])) {
-                $file = $request['main_image'];
+            if ($request->hasFile('main_image')) {
+                $file = $request->file('main_image');
                 $fname = $file->getClientOriginalName();
                 $imagenewname = uniqid($user_id).$product['id'].$fname;
                 $file->move(public_path('assets/img/products'), $imagenewname);
@@ -279,8 +504,8 @@ class ProductController extends Controller
             }
             $product->save();
 
-            if (file_exists($request['thumbnail_image'])) {
-                $file = $request['thumbnail_image'];
+            if ($request->hasFile('thumbnail_image')) {
+                $file = $request->file('thumbnail_image');
                 $fname = $file->getClientOriginalName();
                 $imagenewname = uniqid($user_id).$product['id'].$fname;
                 $file->move(public_path('assets/img/products'), $imagenewname);
@@ -348,9 +573,9 @@ class ProductController extends Controller
             'country',
             'specificationValues.specification',
         ])
-        ->where('id', $id)
-        ->when(!auth()->user()?->can('viewany',Product::class), fn ($query) => $query->where('status_id', 1))
-        ->firstOrFail();
+            ->where('id', $id)
+            ->when(! auth()->user()?->can('viewany', Product::class), fn ($query) => $query->where('status_id', 1))
+            ->firstOrFail();
 
         if (! auth()->check() && $product->status_id !== 1) {
             abort(404);
@@ -362,9 +587,8 @@ class ProductController extends Controller
             ->latest('printed_at')
             ->first();
 
-
-        if(request()->ajax()){
-            return $this->sendRespond($product,"Fetch Single Product Successfully!.");
+        if (request()->ajax()) {
+            return $this->sendRespond($product, 'Fetch Single Product Successfully!.');
         }
 
         return view('products.show', compact(
@@ -407,9 +631,45 @@ class ProductController extends Controller
      */
     public function edit(string $id)
     {
-        $product = Product::with('specificationValues.specification')->findOrFail($id);
-            $this->authorize('edit',$product);
+        $product = Product::with([
+            'specificationValues.specification',
+            'user.department',
+        ])->findOrFail($id);
+        $this->authorize('edit', $product);
+        $defaultDescriptionMm = self::DEFAULT_DESCRIPTION_MM;
+        $defaultDescriptionEn = self::DEFAULT_DESCRIPTION_EN;
 
+        $productWorkflow = ProductWorkflow::where('product_id', $product->id)
+            ->latest('id')
+            ->first();
+
+        $selectedWorkflow = $productWorkflow
+            ? Workflow::find($productWorkflow->workflow_id)
+            : null;
+        $workflows = Workflow::query()
+            ->where(function ($query) use ($selectedWorkflow) {
+                $query->where('status_id', 1)
+                    ->orWhereNull('status_id')
+                    ->when($selectedWorkflow, fn ($query) => $query->orWhere('id', $selectedWorkflow->id));
+            })
+            ->orderBy('id')
+            ->get(['id', 'name', 'slug']);
+
+        // Method 1 Can Action
+        $currentWorkflowStep = $productWorkflow?->current_step_id
+            ? WorkflowStep::find($productWorkflow->current_step_id)
+            : null;
+
+        $isAdmin = request()->user()->hasRoles(['Admin', 'Administrator']);
+        $hasStepRole = $currentWorkflowStep
+            && (
+                ! $currentWorkflowStep->role_id
+                || request()->user()->roles()->whereKey($currentWorkflowStep->role_id)->exists()
+            );
+
+        $canWorkflowAction = $currentWorkflowStep
+            && $productWorkflow->status === 'ongoing'
+            && ($isAdmin || $hasStepRole);
 
         $categories = Category::where('status_id', 3)
             ->orderBy('name')
@@ -448,6 +708,44 @@ class ProductController extends Controller
             ->values()
             ->all();
 
+        $workflowActionLogs = $productWorkflow
+            ? ProductWorkflowAction::query()
+                ->with(['user.department', 'workflowStep.role'])
+                ->where('product_workflow_id', $productWorkflow->id)
+                ->orderBy('created_at')
+                ->get()
+                ->keyBy('workflow_step_id')
+            : collect();
+
+        $workflowActionTimeline = collect([
+            [
+                'label' => 'Prepared By',
+                'completed' => true,
+                'user' => $product->user,
+                'acted_at' => $product->created_at,
+            ],
+        ])->merge(
+            $selectedWorkflow
+                ? WorkflowStep::query()
+                    ->with('role')
+                    ->where('workflow_id', $selectedWorkflow->id)
+                    ->orderBy('step_no')
+                    ->orderBy('id')
+                    ->get()
+                    ->map(function ($step) use ($workflowActionLogs) {
+                        $actionLog = $workflowActionLogs->get($step->id);
+                        $roleName = $step->role?->name;
+
+                        return [
+                            'label' => trim($step->name.' By '.($roleName ?: '')),
+                            'completed' => filled($actionLog),
+                            'user' => $actionLog?->user,
+                            'acted_at' => $actionLog?->created_at,
+                        ];
+                    })
+                : collect(),
+        );
+
         return view('products.edit', compact(
             'product',
             'categories',
@@ -456,7 +754,153 @@ class ProductController extends Controller
             'specifications',
             'brands',
             'initialSpecifications',
+            'productWorkflow',
+            'selectedWorkflow',
+            'workflows',
+            'currentWorkflowStep',
+            'canWorkflowAction',
+            'defaultDescriptionMm',
+            'defaultDescriptionEn',
+            'workflowActionTimeline',
         ));
+    }
+
+    /**
+     * Record the current workflow action and move the product to its next step.
+     */
+    public function workflowAction(Request $request, Product $product)
+    {
+        $this->authorize('edit', $product);
+
+        DB::transaction(function () use ($request, $product) {
+            $productWorkflow = ProductWorkflow::query()
+                ->where('product_id', $product->id)
+                ->latest('id')
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            abort_if($productWorkflow->status !== 'ongoing', 422, 'This workflow has already been completed.');
+
+            $currentStep = WorkflowStep::findOrFail($productWorkflow->current_step_id);
+            $isAdmin = $request->user()->hasRoles(['Admin', 'Administrator']);
+            $hasStepRole = ! $currentStep->role_id
+                || $request->user()->roles()->whereKey($currentStep->role_id)->exists();
+
+            abort_unless($isAdmin || $hasStepRole, 403, 'You cannot perform this workflow action.');
+
+            $actionLog = new ProductWorkflowAction;
+            $actionLog->product_id = $product->id;
+            $actionLog->product_workflow_id = $productWorkflow->id;
+            $actionLog->workflow_step_id = $currentStep->id;
+            $actionLog->user_id = $request->user()->id;
+            $actionLog->action = $currentStep->action;
+            $actionLog->comment = $request->input('comment');
+            $actionLog->save();
+
+            $nextStep = WorkflowStep::query()
+                ->where('workflow_id', $productWorkflow->workflow_id)
+                ->where('step_no', '>', $currentStep->step_no)
+                ->orderBy('step_no')
+                ->orderBy('id')
+                ->first();
+
+            $product->stage = $currentStep->action;
+            $product->save();
+
+            $productWorkflow->current_step_id = $nextStep?->id;
+            $productWorkflow->status = $nextStep ? 'ongoing' : 'completed';
+            $productWorkflow->save();
+        });
+
+        return redirect()
+            ->route('products.edit', $product)
+            ->with('success', 'Workflow action completed successfully.');
+    }
+
+    public function bulkFinishOnlineProducts(Request $request)
+    {
+        $validated = $request->validate([
+            'product_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'product_ids.*' => ['required', 'integer', 'distinct', 'exists:products,id'],
+        ]);
+
+        $finishedCount = 0;
+        $skippedCount = 0;
+
+        DB::transaction(function () use ($request, $validated, &$finishedCount, &$skippedCount) {
+            foreach ($validated['product_ids'] as $productId) {
+                $product = Product::findOrFail($productId);
+                // $this->authorize('edit', $product);
+
+                $productWorkflow = ProductWorkflow::query()
+                    ->where('product_id', $product->id)
+                    ->latest('id')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $productWorkflow || $productWorkflow->status !== 'ongoing') {
+                    $skippedCount++;
+
+                    continue;
+                }
+
+                $currentStep = WorkflowStep::find($productWorkflow->current_step_id);
+                $isOnlineWorkflow = Workflow::query()
+                    ->whereKey($productWorkflow->workflow_id)
+                    ->where('slug', 'like', '%online%')
+                    ->exists();
+                $isFinishStep = in_array(Str::lower((string) $currentStep?->action), ['finish', 'finished'], true);
+                $isAdmin = $request->user()->hasRoles(['Admin', 'Administrator']);
+                $hasStepRole = $currentStep
+                    && (
+                        ! $currentStep->role_id
+                        || $request->user()->roles()->whereKey($currentStep->role_id)->exists()
+                    );
+
+                if (! $isOnlineWorkflow || ! $isFinishStep || ! ($isAdmin || $hasStepRole)) {
+                    $skippedCount++;
+
+                    continue;
+                }
+
+                $actionLog = new ProductWorkflowAction;
+                $actionLog->product_id = $product->id;
+                $actionLog->product_workflow_id = $productWorkflow->id;
+                $actionLog->workflow_step_id = $currentStep->id;
+                $actionLog->user_id = $request->user()->id;
+                $actionLog->action = $currentStep->action;
+                $actionLog->comment = $request->input('comment');
+                $actionLog->save();
+
+                $nextStep = WorkflowStep::query()
+                    ->where('workflow_id', $productWorkflow->workflow_id)
+                    ->where('step_no', '>', $currentStep->step_no)
+                    ->orderBy('step_no')
+                    ->orderBy('id')
+                    ->first();
+
+                $product->stage = $currentStep->action;
+                $product->save();
+
+                $productWorkflow->current_step_id = $nextStep?->id;
+                $productWorkflow->status = $nextStep ? 'ongoing' : 'completed';
+                $productWorkflow->save();
+
+                $finishedCount++;
+            }
+        });
+
+        $message = "{$finishedCount} product(s) finished successfully.";
+        if ($skippedCount > 0) {
+            $message .= " {$skippedCount} product(s) were skipped.";
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'finished_count' => $finishedCount,
+            'skipped_count' => $skippedCount,
+        ]);
     }
 
     /**
@@ -465,7 +909,22 @@ class ProductController extends Controller
     public function update(Request $request, string $id)
     {
         $product = Product::findOrFail($id);
-            $this->authorize('edit',$product);
+        $this->authorize('edit', $product);
+
+        $productWorkflow = ProductWorkflow::where('product_id', $product->id)
+            ->latest('id')
+            ->first();
+        $selectedWorkflowSlug = $productWorkflow
+            ? Workflow::whereKey($productWorkflow->workflow_id)->value('slug')
+            : null;
+        $requiresMainImage = Str::contains(strtolower((string) $selectedWorkflowSlug), 'stand');
+        $requiresOnlineDate = Str::contains(strtolower((string) $selectedWorkflowSlug), 'online');
+        $isStandOnly = $selectedWorkflowSlug === 'stand-only';
+        $removesMainImage = $request->boolean('remove_main_image');
+        $mainImageRule = $requiresMainImage && (blank($product->image) || $removesMainImage) ? 'required' : 'nullable';
+        $minimumOnlineDate = now()->startOfMonth()->toDateString();
+        $description = trim((string) $request->input('description', ''));
+        $descriptionEn = trim((string) $request->input('description_en', ''));
 
         $request->validate([
             'product_code' => ['required', 'string', 'max:255', 'unique:products,product_code,'.$product->id],
@@ -478,10 +937,39 @@ class ProductController extends Controller
             'country_of_origin' => ['required', 'string', 'max:255'],
             'website_url' => ['nullable', 'url', 'max:2000'],
             'description' => ['nullable', 'string', 'max:2000'],
-            'main_image' => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
+            'description_en' => ['nullable', 'string', 'max:2000'],
+            'main_image' => [$mainImageRule, 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
             'thumbnail_image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'brand_icon' => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:5120'],
-            'specifications' => ['required', 'array', 'min:1', 'max:10'],
+            'remove_main_image' => ['nullable', 'boolean'],
+            'remove_thumbnail_image' => ['nullable', 'boolean'],
+            'remove_brand_icon' => ['nullable', 'boolean'],
+            'online_date' => [$requiresOnlineDate ? 'required' : 'nullable', 'date_format:Y-m-d', 'after_or_equal:'.$minimumOnlineDate],
+            'specifications' => [
+                'required',
+                'array',
+                'min:1',
+                function (string $attribute, mixed $value, \Closure $fail) use ($isStandOnly, $requiresMainImage, $requiresOnlineDate) {
+                    if ($isStandOnly && is_array($value) && count($value) > 10) {
+                        $fail('Stand Only workflow allows a maximum of 10 specifications.');
+                    }
+
+                    if (($requiresMainImage || $requiresOnlineDate) && is_array($value)) {
+                        $submittedNames = collect($value)
+                            ->pluck('name')
+                            ->map(fn ($name) => Str::lower(Str::squish((string) $name)));
+                        $requiredSpecifications = collect($requiresOnlineDate ? self::ONLINE_REQUIRED_SPECIFICATIONS : [])
+                            ->merge($requiresMainImage ? self::STAND_REQUIRED_SPECIFICATIONS : [])
+                            ->unique();
+                        $missing = $requiredSpecifications
+                            ->reject(fn ($name) => $submittedNames->contains(Str::lower($name)));
+
+                        if ($missing->isNotEmpty()) {
+                            $fail('This workflow requires these specifications: '.$missing->implode(', ').'.');
+                        }
+                    }
+                },
+            ],
             'specifications.*.name' => ['required', 'string', 'max:255'],
             'specifications.*.value' => ['required', 'string', 'max:255'],
         ]);
@@ -510,10 +998,14 @@ class ProductController extends Controller
                 'model' => $request->model,
                 'country_of_origin' => $request->country_of_origin,
                 'website_url' => $request->website_url ?? '',
-                'description' => $request->description ?? '',
+                'description' => filled($description) ? $description : self::DEFAULT_DESCRIPTION_MM,
+                'description_en' => filled($descriptionEn) ? $descriptionEn : self::DEFAULT_DESCRIPTION_EN,
                 'status_id' => $request->status_id,
                 // 'category_id' => $request->category_id,
                 'user_id' => $request->user()?->id,
+                'online_date' => $requiresOnlineDate
+                    ? Carbon::createFromFormat('Y-m-d', $request->input('online_date'))->startOfMonth()->toDateString()
+                    : null,
             ]);
 
             $product->specificationValues()->delete();
@@ -537,7 +1029,23 @@ class ProductController extends Controller
                 ]);
             }
 
-            foreach (['main_image' => 'image', 'thumbnail_image' => 'thumbnail', 'brand_icon' => 'brand_icon'] as $input => $column) {
+            foreach ([
+                'main_image' => ['column' => 'image', 'remove' => 'remove_main_image'],
+                'thumbnail_image' => ['column' => 'thumbnail', 'remove' => 'remove_thumbnail_image'],
+                'brand_icon' => ['column' => 'brand_icon', 'remove' => 'remove_brand_icon'],
+            ] as $input => $config) {
+                $column = $config['column'];
+
+                if ($request->boolean($config['remove']) && ! $request->hasFile($input)) {
+                    if ($product->{$column}) {
+                        File::delete(public_path($product->{$column}));
+                    }
+
+                    $product->{$column} = null;
+
+                    continue;
+                }
+
                 if (! $request->hasFile($input)) {
                     continue;
                 }
@@ -610,6 +1118,7 @@ class ProductController extends Controller
             'category_id' => $product->category_id,
             'country_of_origin' => $product->country_of_origin,
             'description' => $product->description,
+            'description_en' => $product->description_en,
             'status_id' => $product->status_id,
             'main_image' => $product->image,
             'thumbnail_image' => $product->thumbnail,
@@ -793,24 +1302,25 @@ class ProductController extends Controller
         ];
     }
 
-    public function changestatus(Request $request){
+    public function changestatus(Request $request)
+    {
         $request->validate([
             'id' => ['required', 'integer', 'exists:products,id'],
             'status_id' => ['required', 'integer', 'exists:statuses,id'],
         ]);
 
-        $product = Product::findOrFail($request["id"]);
+        $product = Product::findOrFail($request['id']);
         $this->authorize('edit', $product);
 
         if ((int) $product->status_id === (int) $request['status_id']) {
-            return response()->json(["success"=>"Status Change Successfully"]);
+            return response()->json(['success' => 'Status Change Successfully']);
         }
 
         $product->load('specificationValues.specification');
         $oldPrintSnapshot = $this->productPrintSnapshot($product);
         $fromVersion = (int) $product->print_version;
 
-        $product->status_id = $request["status_id"];
+        $product->status_id = $request['status_id'];
         $product->print_version = $fromVersion + 1;
         $product->user_id = $request->user()?->id;
         $product->save();
@@ -829,10 +1339,123 @@ class ProductController extends Controller
             'user_agent' => $request->userAgent(),
         ]);
 
-        return response()->json(["success"=>"Status Change Successfully"]);
+        return response()->json(['success' => 'Status Change Successfully']);
+    }
+
+    public function exportOnlineProducts(Request $request, OnlineProductExportDataService $exportDataService)
+    {
+        // dd($request);
+        $keyword = trim((string) $request->query('keyword', ''));
+        $statusId = $request->query('status_id');
+        $brand = trim((string) $request->query('brand', ''));
+        $stage = trim((string) $request->query('stage', ''));
+        $onlineMonth = trim((string) $request->query('online_month', ''));
+        $allowedStages = ['ongoing', 'checked', 'exported', 'finished'];
+
+        $products = Product::query()
+            ->with([
+                'category:id,name',
+                'country:id,name',
+                'status:id,name',
+                'specificationValues.specification:id,name',
+            ])
+            ->whereExists(function ($query) {
+                $query->selectRaw('1')
+                    ->from('product_workflows')
+                    ->join('workflows', 'workflows.id', '=', 'product_workflows.workflow_id')
+                    ->whereColumn('product_workflows.product_id', 'products.id')
+                    ->where('workflows.slug', 'like', '%online%');
+            })
+            ->when($keyword !== '', function ($query) use ($keyword) {
+                $query->where(function ($query) use ($keyword) {
+                    $query->where('product_code', 'like', '%'.$keyword.'%')
+                        ->orWhere('name', 'like', '%'.$keyword.'%');
+                });
+            })
+            ->when(filled($statusId), fn ($query) => $query->where('status_id', $statusId))
+            ->when($brand !== '', fn ($query) => $query->where('brand', $brand))
+            ->when(
+                in_array($stage, $allowedStages, true),
+                fn ($query) => $query->where('stage', $stage)
+            )
+            ->where('stage', 'checked')
+            ->when(
+                preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $onlineMonth),
+                fn ($query) => $query
+                    ->whereYear('online_date', (int) substr($onlineMonth, 0, 4))
+                    ->whereMonth('online_date', (int) substr($onlineMonth, 5, 2)),
+            )
+            ->when(! $request->user()->can('viewany', Product::class), fn ($query) => $query->where('status_id', 1))
+            ->orderBy('products.id')
+            ->get();
+
+        $preproducts = $exportDataService->prepare($products);
+        $this->recordOnlineExportWorkflowActions($request, $products);
+
+        return Excel::download(
+            new ProductsExport($preproducts),
+            'online-products-'.now()->format('Y-m-d').'.xlsx'
+        );
+    }
+
+    private function recordOnlineExportWorkflowActions(Request $request, $products): void
+    {
+        abort_unless($request->user()?->hasRoles(['Ecommerce Admin']), 403, 'Only Ecommerce Admin can export online products.');
+
+        DB::transaction(function () use ($request, $products) {
+            foreach ($products as $product) {
+                $productWorkflow = ProductWorkflow::query()
+                    ->where('product_id', $product->id)
+                    ->latest('id')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $productWorkflow || $productWorkflow->status !== 'ongoing') {
+                    continue;
+                }
+
+                $currentStep = WorkflowStep::find($productWorkflow->current_step_id);
+                $isOnlineWorkflow = Workflow::query()
+                    ->whereKey($productWorkflow->workflow_id)
+                    ->where('slug', 'like', '%online%')
+                    ->exists();
+                $isExportStep = in_array(Str::lower((string) $currentStep?->action), ['export', 'exported'], true);
+                $hasStepRole = $currentStep
+                    && (
+                        ! $currentStep->role_id
+                        || $request->user()->roles()->whereKey($currentStep->role_id)->exists()
+                    );
+
+                if (! $isOnlineWorkflow || ! $isExportStep || ! $hasStepRole) {
+                    continue;
+                }
+
+                $actionLog = new ProductWorkflowAction;
+                $actionLog->product_id = $product->id;
+                $actionLog->product_workflow_id = $productWorkflow->id;
+                $actionLog->workflow_step_id = $currentStep->id;
+                $actionLog->user_id = $request->user()->id;
+                $actionLog->action = $currentStep->action;
+                $actionLog->comment = 'Exported with Online Product Excel export.';
+                $actionLog->save();
+
+                $nextStep = WorkflowStep::query()
+                    ->where('workflow_id', $productWorkflow->workflow_id)
+                    ->where('step_no', '>', $currentStep->step_no)
+                    ->orderBy('step_no')
+                    ->orderBy('id')
+                    ->first();
+
+                $product->stage = $currentStep->action;
+                $product->save();
+
+                $productWorkflow->current_step_id = $nextStep?->id;
+                $productWorkflow->status = $nextStep ? 'ongoing' : 'completed';
+                $productWorkflow->save();
+            }
+        });
     }
 }
-
 
 //  sudo apt install php8.2-imagick -y
 

@@ -1,6 +1,14 @@
 @extends('layouts.dashboard')
 
+@section('css')
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/plugins/monthSelect/style.css">
+@endsection
+
 @section('content')
+@php
+$minimumOnlineDate = now()->startOfMonth()->toDateString()
+@endphp
 <div id="product-edit-page" class="min-h-screen">
     <div class="border-b border-gray-200 bg-white px-4 py-5 dark:border-gray-700 dark:bg-gray-800 sm:px-6">
         <nav class="mb-4 flex" aria-label="Breadcrumb">
@@ -61,6 +69,20 @@
         </div>
     @endif
 
+    @if (session('success'))
+        <div class="mx-auto mt-6 w-full max-w-screen-2xl px-4 sm:px-6 lg:px-8">
+            <div class="rounded-lg border border-green-200 bg-green-50 p-4 text-sm font-medium text-green-700 dark:border-green-900 dark:bg-green-900/20 dark:text-green-300">
+                {{ session('success') }}
+            </div>
+        </div>
+    @endif
+
+    @if ($canWorkflowAction && $currentWorkflowStep)
+        <form id="workflow-action-form" action="{{ route('products.workflow.action', $product) }}" method="POST" class="hidden">
+            @csrf
+        </form>
+    @endif
+
     <form id="product-edit-form" action="{{ route('products.update', $product) }}" method="POST" enctype="multipart/form-data" novalidate>
         @csrf
         @method('PUT')
@@ -78,8 +100,87 @@
 
                     <div class="grid gap-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-6">
 
+                        @php
+                            $workflowSlug = strtolower($selectedWorkflow?->slug ?? '');
+                            $workflowHasStand = str_contains($workflowSlug, 'stand');
+                            $workflowHasOnline = str_contains($workflowSlug, 'online');
+                            $workflowIsStandOnly = $workflowSlug === 'stand-only';
+                        @endphp
+                        <div class="order-last sm:col-span-2 lg:col-span-6">
+                            <div class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-700/30 sm:flex sm:items-center sm:gap-5">
+                                <div class="mb-3 min-w-40 sm:mb-0">
+                                    <div class="flex items-center gap-2">
+                                        <p class="text-sm font-semibold text-gray-900 dark:text-white">Workflow <span class="text-red-600">*</span></p>
+                                    </div>
+                                    <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Select one workflow</p>
+                                </div>
+                                <div class="flex flex-1 flex-wrap gap-2">
+                                @forelse ($workflows as $workflow)
+                                    @php
+                                        $optionSlug = strtolower($workflow->slug);
+                                        $optionHasStand = str_contains($optionSlug, 'stand');
+                                        $optionHasOnline = str_contains($optionSlug, 'online');
+                                    @endphp
+                                    <label class="workflow-preview-card relative inline-flex cursor-pointer items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-2 shadow-sm transition hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-md dark:border-blue-800 dark:bg-blue-900/30">
+                                        <input type="radio" name="workflow_preview_id" value="{{ $workflow->id }}" data-slug="{{ $workflow->slug }}" class="workflow-preview-radio peer sr-only" @checked($selectedWorkflow?->id === $workflow->id)>
+                                        <span class="flex h-7 w-7 items-center justify-center rounded-full bg-blue-100 text-blue-600 transition peer-checked:bg-white/20 peer-checked:text-white dark:bg-blue-900/60 dark:text-blue-300">
+                                            @if ($optionHasStand && $optionHasOnline)
+                                                <span class="inline-flex items-center gap-0.5">
+                                                    <svg class="h-3.5 w-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3V3Zm2 2v4h4V5H5Zm8-2h8v8h-8V3Zm2 2v4h4V5h-4ZM3 13h8v8H3v-8Zm2 2v4h4v-4H5Zm8-2h3v3h-3v-3Zm5 0h3v5h-2v3h-3v-3h2v-5Zm-5 5h3v3h-3v-3Z"/></svg>
+                                                    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h2l2.4 10.1a2 2 0 0 0 2 1.5h7.8a2 2 0 0 0 1.9-1.4L21 8H7m3 11.5h.01m7 0h.01"/></svg>
+                                                </span>
+                                            @elseif ($optionHasStand)
+                                                <svg class="h-4 w-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3V3Zm2 2v4h4V5H5Zm8-2h8v8h-8V3Zm2 2v4h4V5h-4ZM3 13h8v8H3v-8Zm2 2v4h4v-4H5Zm8-2h3v3h-3v-3Zm5 0h3v5h-2v3h-3v-3h2v-5Zm-5 5h3v3h-3v-3Z"/></svg>
+                                            @elseif ($optionHasOnline)
+                                                <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h2l2.4 10.1a2 2 0 0 0 2 1.5h7.8a2 2 0 0 0 1.9-1.4L21 8H7m3 11.5h.01m7 0h.01"/></svg>
+                                            @else
+                                                <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M3 11.5V6a3 3 0 0 1 3-3h5.5a2 2 0 0 1 1.414.586l7.5 7.5a2 2 0 0 1 0 2.828l-6.5 6.5a2 2 0 0 1-2.828 0l-7.5-7.5A2 2 0 0 1 3 11.5Z"/></svg>
+                                            @endif
+                                        </span>
+                                        <span class="text-sm font-semibold text-blue-800 transition peer-checked:text-white dark:text-blue-200">{{ $workflow->name }}</span>
+                                    </label>
+                                @empty
+                                    <span class="rounded-full bg-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 dark:bg-gray-700 dark:text-gray-300">Not assigned</span>
+                                @endforelse
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="online-date-field" class="order-last {{ $workflowHasOnline ? '' : 'hidden' }} lg:col-span-3">
+                            <label for="online_date" class="mb-2 block text-sm font-medium text-gray-900 dark:text-white">Online Date <span class="text-red-600">*</span></label>
+                            <div class="relative">
+                                <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-blue-500">
+                                    <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 2v3m8-3v3M3 9h18M5 4h14a2 2 0 0 1 2 2v14H3V6a2 2 0 0 1 2-2Z"/></svg>
+                                </div>
+                                <input type="text" name="online_date" id="online_date" value="{{ old('online_date', $product->online_date?->format('Y-m-d')) }}" min="{{ $minimumOnlineDate }}" autocomplete="off" class="block w-full rounded-lg border border-gray-300 bg-gray-50 p-2.5 pl-10 text-sm text-gray-900 focus:border-blue-500 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white" placeholder="Choose month and year" @required($workflowHasOnline)>
+                            </div>
+                            <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">The first day of the selected month will be saved.</p>
+                        </div>
+
                         <div class="lg:col-span-2">
-                            <label for="product_code" class="mb-2 block text-sm font-medium text-gray-900 dark:text-white">Product code <span class="text-red-600">*</span></label>
+                            <div class="mb-2 flex min-h-5 items-center justify-between gap-2">
+                                <label for="product_code" class="block text-sm font-medium text-gray-900 dark:text-white">Product code <span class="text-red-600">*</span></label>
+                                @php
+                                    $productStage = strtolower($product->stage ?: 'ongoing');
+                                    $stageLabel = ucfirst(str_replace(['_', '-'], ' ', $productStage));
+                                    $stageClasses = match ($productStage) {
+                                        'finished', 'completed' => 'bg-green-100 text-green-700 ring-green-200 dark:bg-green-900/40 dark:text-green-300 dark:ring-green-800',
+                                        'exported' => 'bg-sky-100 text-sky-700 ring-sky-200 dark:bg-sky-900/40 dark:text-sky-300 dark:ring-sky-800',
+                                        'checked' => 'bg-yellow-100 text-yellow-800 ring-yellow-200 dark:bg-yellow-900/40 dark:text-yellow-300 dark:ring-yellow-800',
+                                        default => 'bg-blue-100 text-blue-700 ring-blue-200 dark:bg-blue-900/40 dark:text-blue-300 dark:ring-blue-800',
+                                    };
+                                    $stageDotClasses = match ($productStage) {
+                                        'finished', 'completed' => 'bg-green-500',
+                                        'exported' => 'bg-sky-500',
+                                        'checked' => 'bg-yellow-500',
+                                        default => 'bg-blue-500',
+                                    };
+                                @endphp
+                                <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset {{ $stageClasses }}" title="Current product stage">
+                                    <span class="h-1.5 w-1.5 rounded-full {{ $stageDotClasses }}"></span>
+                                    {{ $stageLabel }}
+                                </span>
+                            </div>
                             <input type="search" name="product_code" id="product_code" value="{{ old('product_code', $product->product_code) }}" required class="block w-full rounded-lg border border-gray-300 bg-gray-50 p-2.5 text-sm text-gray-900 focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white" placeholder="e.g. 2000000602110" readonly>
                             <!-- <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">Keep leading zeros in the product code.</p> -->
                         </div>
@@ -163,7 +264,7 @@
                                         <button type="button" id="new-specification-mode" class="rounded-md px-3 py-1.5 text-xs font-semibold text-gray-600 transition hover:text-gray-900 disabled:cursor-not-allowed disabled:text-gray-400 dark:text-gray-300 dark:hover:text-white dark:disabled:text-gray-600">New</button>
                                     </div>
                                     <span class="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-gray-600 ring-1 ring-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:ring-gray-700">
-                                        <span id="specification-count">0</span> / <span>10</span>
+                                        <span id="specification-count">0</span><span id="specification-max" class="{{ $workflowIsStandOnly ? '' : 'hidden' }}"> / 10</span>
                                     </span>
                                 </div>
                             </div>
@@ -224,7 +325,12 @@
                                 <label for="description" class="block text-sm font-medium text-gray-900 dark:text-white">Product description</label>
                                 <span class="text-xs text-gray-500 dark:text-gray-400"><span id="description-count">0</span> / 2,000</span>
                             </div>
-                            <textarea name="description" id="description" rows="6" maxlength="2000" class="block w-full rounded-lg border border-gray-300 bg-gray-50 p-2.5 text-sm leading-6 text-gray-900 focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white" placeholder="Describe benefits, usage and care instructions">{{ old('description', $product->description) }}</textarea>
+                            <textarea name="description" id="description" rows="6" maxlength="2000" class="block w-full rounded-lg border border-gray-300 bg-gray-50 p-2.5 text-sm leading-6 text-gray-900 focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white" placeholder="Describe benefits, usage and care instructions">{{ old('description', $product->description ?: $defaultDescriptionMm) }}</textarea>
+                        </div>
+
+                        <div>
+                            <label for="description_en" class="mb-2 block text-sm font-medium text-gray-900 dark:text-white">Product description (English)</label>
+                            <textarea name="description_en" id="description_en" rows="6" maxlength="2000" class="block w-full rounded-lg border border-gray-300 bg-gray-50 p-2.5 text-sm leading-6 text-gray-900 focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white" placeholder="Describe benefits, usage and care instructions in English">{{ old('description_en', $product->description_en ?: $defaultDescriptionEn) }}</textarea>
                         </div>
 
                         <div>
@@ -260,7 +366,7 @@
 
                         <div class="grid grid-cols-3 gap-3">
                             <div class="col-span-2">
-                                <p class="mb-2 text-xs font-medium text-gray-600 dark:text-gray-300">Main image <span class="text-red-600">*</span></p>
+                                <p class="mb-2 text-xs font-medium text-gray-600 dark:text-gray-300">Main image <span class="{{ $workflowHasStand ? '' : 'hidden' }} text-red-600">*</span><span class="{{ $workflowHasStand ? 'hidden' : '' }} font-normal text-gray-400"> (Optional)</span></p>
                                 <label for="main_image" class="group relative flex aspect-[3/2] cursor-pointer items-center justify-center overflow-hidden rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 transition hover:border-primary-500 hover:bg-primary-50 dark:border-gray-600 dark:bg-gray-700/50 dark:hover:border-primary-500 dark:hover:bg-gray-700">
                                     <img id="main-image-preview" @if($product->image) src="{{ asset($product->image) }}" @endif class="{{ $product->image ? '' : 'hidden' }} h-full w-full object-contain" alt="Main product image preview">
                                     <div id="main-image-placeholder" class="{{ $product->image ? 'hidden' : '' }} p-4 text-center">
@@ -269,7 +375,11 @@
                                         </span>
                                         <p class="text-xs font-semibold text-gray-700 dark:text-gray-200">Upload main image</p>
                                     </div>
+                                    <button type="button" id="main-image-remove" data-input="main_image" data-remove-input="remove_main_image" data-type="main" class="remove-selected-image absolute right-2 top-2 {{ $product->image ? 'flex' : 'hidden' }} h-7 w-7 items-center justify-center rounded-full border border-white/70 bg-white/90 text-red-600 opacity-0 shadow-lg shadow-gray-900/15 backdrop-blur transition hover:scale-105 hover:bg-red-50 hover:text-red-700 focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-red-300 group-hover:opacity-100 dark:border-gray-700/80 dark:bg-gray-900/85 dark:text-red-400 dark:hover:bg-red-950/80" aria-label="Remove main image">
+                                        <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18 18 6M6 6l12 12"/></svg>
+                                    </button>
                                     <span id="main-image-change" class="absolute bottom-2 right-2 {{ $product->image ? '' : 'hidden' }} rounded-md bg-gray-900/75 px-2 py-1 text-[11px] font-medium text-white">Change</span>
+                                    <input id="remove_main_image" name="remove_main_image" type="hidden" value="0">
                                     <input id="main_image" name="main_image" type="file" accept="image/png,image/jpeg" class="hidden">
                                 </label>
                             </div>
@@ -282,7 +392,11 @@
                                         <svg class="mx-auto mb-1.5 h-6 w-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 4v16m8-8H4"/></svg>
                                         <p class="text-[11px] font-semibold leading-4 text-gray-700 dark:text-gray-200">Add thumbnail</p>
                                     </div>
+                                    <button type="button" id="thumbnail-image-remove" data-input="thumbnail_image" data-remove-input="remove_thumbnail_image" data-type="thumbnail" class="remove-selected-image absolute right-2 top-2 {{ $product->thumbnail ? 'flex' : 'hidden' }} h-7 w-7 items-center justify-center rounded-full border border-white/70 bg-white/90 text-red-600 opacity-0 shadow-lg shadow-gray-900/15 backdrop-blur transition hover:scale-105 hover:bg-red-50 hover:text-red-700 focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-red-300 group-hover:opacity-100 dark:border-gray-700/80 dark:bg-gray-900/85 dark:text-red-400 dark:hover:bg-red-950/80" aria-label="Remove thumbnail image">
+                                        <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18 18 6M6 6l12 12"/></svg>
+                                    </button>
                                     <span id="thumbnail-image-change" class="absolute bottom-2 right-2 {{ $product->thumbnail ? '' : 'hidden' }} rounded-md bg-gray-900/75 px-2 py-1 text-[11px] font-medium text-white">Change</span>
+                                    <input id="remove_thumbnail_image" name="remove_thumbnail_image" type="hidden" value="0">
                                     <input id="thumbnail_image" name="thumbnail_image" type="file" accept="image/png,image/jpeg" class="hidden">
                                 </label>
                             </div>
@@ -360,7 +474,11 @@
                                     <svg class="mx-auto mb-1.5 h-6 w-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 4v16m8-8H4"/></svg>
                                     <p class="text-[11px] font-semibold leading-4 text-gray-700 dark:text-gray-200">Add brand icon</p>
                                 </div>
+                                <button type="button" id="brand-icon-image-remove" data-input="brand_icon" data-remove-input="remove_brand_icon" data-type="brand-icon" class="remove-selected-image absolute right-2 top-2 {{ $product->brand_icon ? 'flex' : 'hidden' }} h-7 w-7 items-center justify-center rounded-full border border-white/70 bg-white/90 text-red-600 opacity-0 shadow-lg shadow-gray-900/15 backdrop-blur transition hover:scale-105 hover:bg-red-50 hover:text-red-700 focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-red-300 group-hover:opacity-100 dark:border-gray-700/80 dark:bg-gray-900/85 dark:text-red-400 dark:hover:bg-red-950/80" aria-label="Remove brand icon">
+                                    <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18 18 6M6 6l12 12"/></svg>
+                                </button>
                                 <span id="brand-icon-image-change" class="absolute bottom-2 right-2 {{ $product->brand_icon ? '' : 'hidden' }} rounded-md bg-gray-900/75 px-2 py-1 text-[11px] font-medium text-white">Change</span>
+                                <input id="remove_brand_icon" name="remove_brand_icon" type="hidden" value="0">
                                 <input id="brand_icon" name="brand_icon" type="file" accept="image/png,image/jpeg" class="hidden">
                             </label>
                         </div>
@@ -369,12 +487,29 @@
                     <div class="border-t border-gray-200 bg-gray-50 px-5 py-4 dark:border-gray-700 dark:bg-gray-800">
                         <div class="flex flex-col gap-3 sm:flex-row lg:flex-col xl:flex-row">
                             <a href="{{ route('products.index') }}" class="inline-flex flex-1 items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 focus:outline-none focus:ring-4 focus:ring-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600 dark:focus:ring-gray-700">Cancel</a>
-                            <button type="submit" id="update-product-button" class="inline-flex flex-1 items-center justify-center rounded-lg bg-primary-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-800 focus:outline-none focus:ring-4 focus:ring-primary-300 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-primary-600 dark:hover:bg-primary-700 dark:focus:ring-primary-800">
-                                <svg class="mr-2 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
-                                </svg>
-                                <span id="update-product-button-label">Update product</span>
-                            </button>
+                            @if ($canWorkflowAction && $currentWorkflowStep)
+                                <button type="submit" id="update-product-button" class="inline-flex flex-1 items-center justify-center rounded-lg bg-primary-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-800 focus:outline-none focus:ring-4 focus:ring-primary-300 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-primary-600 dark:hover:bg-primary-700 dark:focus:ring-primary-800">
+                                    <svg class="mr-2 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                                    </svg>
+                                    <span id="update-product-button-label">Update product</span>
+                                </button>
+                                @php
+                                    $workflowButtonLabel = match (strtolower($currentWorkflowStep->action)) {
+                                        'checked' => 'Check',
+                                        'exported' => 'Export',
+                                        'finished' => 'Finish',
+                                        default => $currentWorkflowStep->name,
+                                    };
+                                @endphp
+                                <button type="button" id="workflow-action-button" data-action-label="{{ $workflowButtonLabel }}" class="inline-flex flex-1 items-center justify-center rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 focus:outline-none focus:ring-4 focus:ring-emerald-200 dark:bg-emerald-600 dark:hover:bg-emerald-700 dark:focus:ring-emerald-900">
+                                    <svg class="mr-2 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m5 13 4 4L19 7"/>
+                                    </svg>
+                                    {{ $workflowButtonLabel }}
+                                </button>
+                            @endif
+
                         </div>
                         <p class="mt-3 text-center text-xs text-gray-500 dark:text-gray-400">Changes will update this product and its specifications.</p>
 
@@ -390,6 +525,34 @@
                  
             </aside>
 
+            <section class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800 lg:col-span-12">
+                <div class="grid gap-6 px-5 py-6 sm:grid-cols-2 lg:grid-cols-4">
+                    @foreach ($workflowActionTimeline as $timelineItem)
+                        @php
+                            $timelineUser = $timelineItem['user'];
+                            $timelineCompleted = $timelineItem['completed'] && $timelineUser;
+                            $timelineDepartment = $timelineUser?->department?->name;
+                        @endphp
+                        <div class="{{ $timelineCompleted ? 'text-blue-900 dark:text-blue-200' : 'text-gray-300 dark:text-gray-600' }}">
+                            <p class="text-sm font-medium {{ $timelineCompleted ? 'text-gray-700 dark:text-gray-300' : 'text-gray-300 dark:text-gray-600' }}">
+                                {{ $timelineItem['label'] }}
+                            </p>
+                            @if ($timelineCompleted)
+                                <p class="mt-4 text-sm font-bold">{{ $timelineUser->name }}</p>
+                                <p class="mt-4 text-sm font-bold">({{ $timelineDepartment ?: '—' }})</p>
+                                <p class="mt-4 text-sm font-bold">{{ $timelineItem['acted_at']?->format('Y-m-d H:i:s') }}</p>
+                            @else
+                                <div class="mt-4 space-y-4">
+                                    <p class="h-4 w-32 rounded bg-gray-100 dark:bg-gray-700"></p>
+                                    <p class="h-4 w-24 rounded bg-gray-100 dark:bg-gray-700"></p>
+                                    <p class="h-4 w-36 rounded bg-gray-100 dark:bg-gray-700"></p>
+                                </div>
+                            @endif
+                        </div>
+                    @endforeach
+                </div>
+            </section>
+
         
         </div>
     </form>
@@ -398,12 +561,20 @@
 @endsection
 
 @section('scripts')
+<script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+<script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/plugins/monthSelect/index.js"></script>
 <script>
     // Using jQuery DOM same as weather forecast json
     $(document).ready(function() {
 
         const maxSpecifications = 10;
+        const fixedOnlineSpecifications = ['Weight', 'Length', 'Width', 'Height', 'Size'];
+        const fixedStandSpecifications = ['Weight'];
         const hasExistingMainImage = @js(filled($product->image));
+        const selectedWorkflowSlug = @js($workflowSlug);
+        const hasSpecificationLimit = selectedWorkflowSlug === 'stand-only';
+        const requiresMainImage = selectedWorkflowSlug.includes('stand');
+        const requiresOnlineDate = selectedWorkflowSlug.includes('online');
         const initialProductCode = @js($product->product_code);
         let qrButtonLabel = @js($product->qr ? 'Regenerate QR Code' : 'Generate QR Code');
         const categories = @js($categories);
@@ -436,6 +607,30 @@
 
         function isSelected(name, exceptId = null) {
             return rows.some(row => row.id !== exceptId && normalize(row.name) === normalize(name));
+        }
+
+        function fixedRequiredSpecifications() {
+            const names = [];
+            if (requiresOnlineDate) names.push(...fixedOnlineSpecifications);
+            if (requiresMainImage) names.push(...fixedStandSpecifications);
+
+            return [...new Set(names)];
+        }
+
+        function isFixedWorkflowSpecification(row) {
+            return fixedRequiredSpecifications().some(name => normalize(name) === normalize(row.name));
+        }
+
+        function ensureFixedWorkflowSpecifications() {
+            fixedRequiredSpecifications().forEach(name => {
+                if (!availableSpecifications.some(item => normalize(item) === normalize(name))) {
+                    availableSpecifications.push(name);
+                }
+
+                if (!rows.some(row => normalize(row.name) === normalize(name))) {
+                    rows.push({ id: nextId++, name, value: '' });
+                }
+            });
         }
 
         function entryName() {
@@ -483,25 +678,32 @@
                 `<option value="${escapeHtml(name)}" ${normalize(row.name) === normalize(name) ? 'selected' : ''} ${isSelected(name, row.id) ? 'disabled' : ''}>${escapeHtml(name)}</option>`
             ).join('');
 
-            $('#specification-rows').html(rows.map((row, index) => `
+            $('#specification-rows').html(rows.map((row, index) => {
+                const fixed = isFixedWorkflowSpecification(row);
+
+                return `
                 <div class="grid gap-2 border-t border-gray-100 px-4 py-3 first:border-t-0 dark:border-gray-700 sm:grid-cols-12 sm:items-center" data-row-id="${row.id}">
                     <div class="sm:col-span-5">
                         <label for="selected-specification-name-${row.id}" class="sr-only">Specification name</label>
-                        <select name="specifications[${index}][name]" id="selected-specification-name-${row.id}" class="specification-row-name block w-full rounded-lg border border-gray-300 bg-white p-2 text-sm font-semibold text-gray-900 focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">${optionsFor(row)}</select>
+                        ${fixed
+                            ? `<input type="hidden" name="specifications[${index}][name]" value="${escapeHtml(row.name)}"><div class="flex min-h-[42px] items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-800 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-200"><span>${escapeHtml(row.name)}</span><span class="text-[10px] font-bold uppercase tracking-wide text-blue-500">Required</span></div>`
+                            : `<select name="specifications[${index}][name]" id="selected-specification-name-${row.id}" class="specification-row-name block w-full rounded-lg border border-gray-300 bg-white p-2 text-sm font-semibold text-gray-900 focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">${optionsFor(row)}</select>`}
                     </div>
                     <div class="sm:col-span-6">
                         <label for="selected-specification-value-${row.id}" class="sr-only">Specification value</label>
                         <input value="${escapeHtml(row.value)}" name="specifications[${index}][value]" id="selected-specification-value-${row.id}" required class="specification-row-value block w-full rounded-lg border border-gray-300 bg-white p-2 text-sm text-gray-900 focus:border-primary-500 focus:ring-primary-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white" placeholder="e.g. 370W (0.5HP)">
                     </div>
                     <div class="flex justify-end sm:col-span-1">
-                        <button type="button" class="remove-specification inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400" aria-label="Remove specification">
+                        ${fixed ? `<span class="inline-flex h-8 w-8 items-center justify-center text-blue-400" title="Required for selected workflow"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-4 4h8a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2Zm1-10V7a3 3 0 0 1 6 0v4"/></svg></span>` : `<button type="button" class="remove-specification inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400" aria-label="Remove specification">
                             <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-                        </button>
+                        </button>`}
                     </div>
-                </div>`).join(''));
+                </div>`;
+            }).join(''));
 
-            const limitReached = rows.length >= maxSpecifications;
+            const limitReached = hasSpecificationLimit && rows.length >= maxSpecifications;
             $('#specification-count').text(rows.length);
+            $('#specification-max').toggleClass('hidden', !hasSpecificationLimit);
             $('#empty-specifications').toggleClass('hidden', rows.length > 0);
             $('#specification-limit').toggleClass('hidden', !limitReached);
             $('#new-specification-mode, #specification_picker, #new_specification_name, #specification_value').prop('disabled', limitReached);
@@ -522,7 +724,7 @@
         }
 
         function setEntryMode(mode) {
-            if (mode === 'new' && rows.length >= maxSpecifications) return;
+            if (mode === 'new' && hasSpecificationLimit && rows.length >= maxSpecifications) return;
             entryMode = mode;
             showError();
             const isNew = mode === 'new';
@@ -544,12 +746,12 @@
 
         function updateAddButton() {
             const name = entryName();
-            $('#add-specification').prop('disabled', rows.length >= maxSpecifications || !name || isSelected(name));
+            $('#add-specification').prop('disabled', (hasSpecificationLimit && rows.length >= maxSpecifications) || !name || isSelected(name));
         }
 
         function addSpecification() {
             showError();
-            if (rows.length >= maxSpecifications) return showError('Maximum 10 specifications can be added.');
+            if (hasSpecificationLimit && rows.length >= maxSpecifications) return showError('Stand Only workflow allows a maximum of 10 specifications.');
             const requestedName = entryName();
             if (!requestedName) return showError(entryMode === 'new' ? 'Enter a specification name.' : 'Choose a specification first.');
             const existingName = availableSpecifications.find(name => normalize(name) === normalize(requestedName));
@@ -566,26 +768,40 @@
             const category = categories.find(item => String(item.id) === String($('#category').val()));
             const status = statuses.find(item => String(item.id) === String($('#status').val()));
             const statusName = status ? status.name : '';
+            const isActiveStatus = statusName.toLowerCase() === 'active';
             $('#preview-category').text(category ? category.name : 'No category selected');
             $('#preview-name').text($('#name').val() || 'Untitled product');
             $('#preview-brand').text($('#brand').val());
             $('#preview-model').text($('#model').val());
             $('#description-count').text($('#description').val().length);
             $('#preview-status').text(statusName || 'No status')
-                .toggleClass('bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300', statusName.toLowerCase() === 'active')
-                .toggleClass('bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300', statusName.toLowerCase() !== 'active');
+                .toggleClass('bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300', isActiveStatus)
+                .toggleClass('bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300', !isActiveStatus);
+
         }
 
         function previewImage(input, type) {
             const file = input.files && input.files[0];
             if (!file) return;
+            const removeInputId = $(`#${type}-image-remove`).data('remove-input');
+            if (removeInputId) $(`#${removeInputId}`).val('0');
             const reader = new FileReader();
             reader.onload = event => {
                 $(`#${type}-image-preview`).attr('src', event.target.result).removeClass('hidden');
                 $(`#${type}-image-placeholder`).addClass('hidden');
                 $(`#${type}-image-change`).removeClass('hidden');
+                $(`#${type}-image-remove`).removeClass('hidden').addClass('flex');
             };
             reader.readAsDataURL(file);
+        }
+
+        function clearSelectedImage(inputId, type, removeInputId = null) {
+            $(`#${inputId}`).val('');
+            if (removeInputId) $(`#${removeInputId}`).val('1');
+            $(`#${type}-image-preview`).removeAttr('src').addClass('hidden');
+            $(`#${type}-image-placeholder`).removeClass('hidden');
+            $(`#${type}-image-change`).addClass('hidden');
+            $(`#${type}-image-remove`).addClass('hidden').removeClass('flex');
         }
 
         function displayValidationErrors(errors) {
@@ -615,10 +831,19 @@
             });
 
             const mainImage = document.getElementById('main_image').files[0];
-            if (!mainImage && !hasExistingMainImage) errors.main_image = ['Main image is required.'];
+            const mainImageRemoved = $('#remove_main_image').val() === '1';
+            if (requiresMainImage && !mainImage && (!hasExistingMainImage || mainImageRemoved)) {
+                errors.main_image = ['Main image is required for workflows that include Stand.'];
+            }
+
+            if (requiresOnlineDate && !String($('#online_date').val() || '').trim()) {
+                errors.online_date = ['Online Date is required for workflows that include Online.'];
+            }
 
             if (!rows.length) {
                 errors.specifications = ['At least one product specification is required.'];
+            } else if (hasSpecificationLimit && rows.length > maxSpecifications) {
+                errors.specifications = ['Stand Only workflow allows a maximum of 10 specifications.'];
             } else {
                 rows.forEach((row, index) => {
                     if (!String(row.name || '').trim()) errors[`specifications.${index}.name`] = [`Specification ${index + 1} name is required.`];
@@ -644,12 +869,57 @@
             row.name = $(this).val(); showError(); renderRows();
         }).on('click', '.remove-specification', function () {
             const id = Number($(this).closest('[data-row-id]').data('row-id'));
+            const row = rows.find(item => item.id === id);
+            if (row && isFixedWorkflowSpecification(row)) return;
             rows = rows.filter(row => row.id !== id); showError(); renderRows();
         });
         $('#name, #brand, #model, #category, #status, #website_url, #description').on('input change', updateProductPreview);
         $('#main_image').on('change', function () { previewImage(this, 'main'); });
         $('#thumbnail_image').on('change', function () { previewImage(this, 'thumbnail'); });
         $('#brand_icon').on('change', function () { previewImage(this, 'brand-icon'); });
+        $('.remove-selected-image').on('click', function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            clearSelectedImage($(this).data('input'), $(this).data('type'), $(this).data('remove-input'));
+        });
+        $('#workflow-action-button').on('click', function () {
+            const $button = $(this);
+            const actionLabel = $button.data('action-label') || 'complete this action';
+
+            Swal.fire({
+                icon: 'question',
+                title: `Are you sure to ${actionLabel}?`,
+                text: 'This workflow action will be recorded for this product.',
+                showCancelButton: true,
+                confirmButtonText: actionLabel,
+                cancelButtonText: 'Cancel',
+                confirmButtonColor: '#059669',
+            }).then((result) => {
+                if (!result.isConfirmed) return;
+
+                $button.prop('disabled', true).addClass('cursor-not-allowed opacity-70');
+                document.getElementById('workflow-action-form')?.submit();
+            });
+        });
+        const minimumOnlineDate = @js($minimumOnlineDate);
+        flatpickr('#online_date', {
+            allowInput: false,
+            altInput: true,
+            minDate: minimumOnlineDate,
+            dateFormat: 'Y-m-d',
+            plugins: [new monthSelectPlugin({
+                shorthand: false,
+                dateFormat: 'Y-m-d',
+                altFormat: 'F Y',
+            })],
+        });
+        $('.workflow-preview-radio').on('change', function () {
+            $('.workflow-preview-card').each(function () {
+                const selected = $(this).find('.workflow-preview-radio').is(':checked');
+                $(this).toggleClass('border-blue-600 bg-blue-600 shadow-md ring-2 ring-blue-200 dark:border-blue-500 dark:bg-blue-600 dark:ring-blue-900', selected)
+                    .toggleClass('border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-900/30', !selected);
+            });
+        }).trigger('change');
 
         $('#generate-qr-button').on('click', function () {
             const $button = $(this);
@@ -700,6 +970,7 @@
             });
         });
 
+        ensureFixedWorkflowSpecifications();
         renderRows();
         updateProductPreview();
 

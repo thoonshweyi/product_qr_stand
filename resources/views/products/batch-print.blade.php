@@ -2,6 +2,27 @@
 
 @section('css')
     <style>
+        @font-face {
+            font-family: "BatchPrintLatin";
+            src: url("{{ asset('assets/fonts/batch-print/LiberationSans-Regular.ttf') }}") format("truetype");
+            font-weight: 400;
+            font-style: normal;
+        }
+
+        @font-face {
+            font-family: "BatchPrintLatin";
+            src: url("{{ asset('assets/fonts/batch-print/LiberationSans-Bold.ttf') }}") format("truetype");
+            font-weight: 700;
+            font-style: normal;
+        }
+
+        @font-face {
+            font-family: "BatchPrintMyanmar";
+            src: url("{{ asset('assets/fonts/batch-print/Myanmar3.ttf') }}") format("truetype");
+            font-weight: 400;
+            font-style: normal;
+        }
+
         * {
             box-sizing: border-box;
         }
@@ -156,7 +177,9 @@
         }
 
         .sheet-content {
+            display: grid;
             flex: 1 1 auto;
+            grid-template-rows: auto auto minmax(0, 1fr);
             min-height: 0;
             overflow: hidden;
             padding: 4px 12px;
@@ -280,11 +303,12 @@
 
         .sheet-details {
             position: relative;
+            display: flex;
+            flex-direction: column;
             min-height: 0;
             overflow: hidden;
             padding-bottom: 0;
-            font-family: Arial, "Myanmar3", "Myanmar Text", sans-serif;
-            /* font-family: "Poppins", "Pyidaungsu", sans-serif; */
+            font-family: "BatchPrintLatin", "BatchPrintMyanmar", sans-serif;
             text-rendering: optimizeLegibility;
         }
 
@@ -292,7 +316,7 @@
             position: absolute;
             top: 50%;
             left: 50%;
-            width: 72%;
+            width: 90%;
             opacity: 0.055;
             filter: grayscale(1);
             transform: translate(-50%, -50%);
@@ -300,14 +324,26 @@
 
         .sheet-details-body {
             position: relative;
+            display: flex;
+            flex-direction: column;
+            min-height: 100%;
+            width: 100%;
         }
 
         .sheet-details h2 {
             margin: 0 0 2px;
-            font-size: 12px;
+            font-size: 11px;
             font-weight: 900;
             line-height: 1.5; 
             text-transform: uppercase;
+        }
+
+        .sheet-text-body {
+            display: flex;
+            flex: 1 1 auto;
+            flex-direction: column;
+            justify-content: space-evenly;
+            min-height: 0;
         }
 
         .sheet-specifications {

@@ -10,6 +10,7 @@ use App\Http\Controllers\RolesController;
 use App\Http\Controllers\SpecificationController;
 use App\Http\Controllers\StatusesController;
 use App\Http\Controllers\UsersController;
+use App\Http\Controllers\WorkflowsController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -52,27 +53,34 @@ Route::middleware('auth')->group(function () {
     Route::resource('users', UsersController::class);
 
     Route::resource('branches', BranchesController::class);
-    Route::get("/branchesstatus",[BranchesController::class,"changestatus"]);
-
+    Route::resource('workflows', WorkflowsController::class)->except(['create', 'edit']);
+    Route::get('/branchesstatus', [BranchesController::class, 'changestatus']);
 
     Route::resource('roles', RolesController::class);
     Route::resource('permissions', PermissionsController::class)
         ->only(['index', 'store', 'update', 'destroy']);
 
-
+    Route::post('/products/workflow/online/finish', [ProductController::class, 'bulkFinishOnlineProducts'])
+        ->name('products.workflow.online.finish');
+    Route::get('/products/workflow/{channel}', [ProductController::class, 'workflowProducts'])
+        ->whereIn('channel', ['stand', 'online'])
+        ->name('products.workflow.index');
     Route::resource('products', ProductController::class)->except('show');
-    Route::get("/productsstatus",[ProductController::class,"changestatus"]);
+    Route::post('/products/{product}/workflow-action', [ProductController::class, 'workflowAction'])
+        ->name('products.workflow.action');
+    Route::get('/productsstatus', [ProductController::class, 'changestatus']);
 
     Route::post('/products/batch-print', [ProductController::class, 'batchPrint'])
         ->name('products.batch-print');
     Route::post('/products/batch-print-records', [ProductPrintController::class, 'storeBatch'])
         ->name('products.batch-print-records.store');
+    Route::get('/products/workflow/online/export', [ProductController::class, 'exportOnlineProducts'])
+        ->name('products.online.export');
     Route::get('/products/{product}/print-history', [ProductPrintController::class, 'history'])
         ->name('products.print-history');
 
     Route::resource('specifications', SpecificationController::class);
-    Route::get("/specificationsstatus",[SpecificationController::class,"changestatus"]);
-
+    Route::get('/specificationsstatus', [SpecificationController::class, 'changestatus']);
 
     Route::get('/productsearch', [ProductController::class, 'search_product'])->name('product_search');
     Route::get('/products-generate-qr/{text}/{format?}', [ProductController::class, 'generateProductQR'])->name('products.generateqr');

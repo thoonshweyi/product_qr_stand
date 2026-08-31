@@ -21,7 +21,6 @@
                                 <span class="ml-3" sidebar-toggle-item>Dashboard</span>
                             </a>
                         </li>
-                        @if(auth()->user()->hasRoles(['Administrator','Editor','Viewer']))
                         <li>
                             <button type="button" class="flex items-center w-full p-2 text-base text-gray-900 transition duration-75 rounded-lg group hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700" aria-controls="dropdown-products" data-collapse-toggle="dropdown-products">
                                 <i class="fa-solid fa-barcode flex-shrink-0 w-6 h-6 text-gray-500 transition duration-75 group-hover:text-gray-900 dark:text-gray-400 dark:group-hover:text-white"></i>
@@ -30,8 +29,30 @@
                             </button>
                             <ul id="dropdown-products" class="hidden py-2 space-y-2">
                             <li>
-                                <a href="{{ url('/products') }}" class="flex items-center p-2 text-base text-gray-900 transition duration-75 rounded-lg pl-11 group hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700">Product List</a>
+                                <a href="{{ route('products.index') }}" class="flex items-center justify-between gap-2 p-2 text-base text-gray-900 transition duration-75 rounded-lg pl-11 group hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700">
+                                    <span>All Products</span>
+                                    <span class="inline-flex min-w-6 items-center justify-center rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">{{ $sidebarProductCounts['all'] ?? 0 }}</span>
+                                </a>
                             </li>
+
+                            @if(auth()->user()->hasRoles(['Administrator', 'Editor', 'Checker','Viewer']))
+                            <li>
+                                <a href="{{ route('products.workflow.index', 'stand') }}" class="flex items-center justify-between gap-2 p-2 text-base text-gray-900 transition duration-75 rounded-lg pl-11 group hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700">
+                                    <span>Stand Products</span>
+                                    <span class="inline-flex min-w-6 items-center justify-center rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">{{ $sidebarProductCounts['stand'] ?? 0 }}</span>
+                                </a>
+                            </li>
+                            @endif
+
+                            @if(auth()->user()->hasRoles(['Administrator', 'Editor', 'Checker', 'Ecommerce Admin']))
+                            <li>
+                                <a href="{{ route('products.workflow.index', 'online') }}" class="flex items-center justify-between gap-2 p-2 text-base text-gray-900 transition duration-75 rounded-lg pl-11 group hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700">
+                                    <span>Online Products</span>
+                                    <span class="inline-flex min-w-6 items-center justify-center rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">{{ $sidebarProductCounts['online'] ?? 0 }}</span>
+                                </a>
+                            </li>
+                            @endif
+                            
                              <li>
                                 <a href="{{ url('/catalog/products') }}" target="_blank" class="flex items-center p-2 text-base text-gray-900 transition duration-75 rounded-lg pl-11 group hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700">Product Catalog</a>
                             </li>
@@ -43,7 +64,6 @@
                             @endcan
                             </ul>
                         </li>
-                        @endif
                         @if(auth()->user()->hasRoles(['Administrator']))
                         <li>
                             <button type="button" class="flex items-center w-full p-2 text-base text-gray-900 transition duration-75 rounded-lg group hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700" aria-controls="dropdown-users" data-collapse-toggle="dropdown-users">
@@ -80,6 +100,9 @@
                             </li>
                             <li>
                                 <a href="{{ url('/branches') }}" class="text-base text-gray-900 rounded-lg flex items-center p-2 group hover:bg-gray-100 transition duration-75 pl-11 dark:text-gray-200 dark:hover:bg-gray-700">Branches</a>
+                            </li>
+                            <li>
+                                <a href="{{ route('workflows.index') }}" class="text-base text-gray-900 rounded-lg flex items-center p-2 group hover:bg-gray-100 transition duration-75 pl-11 dark:text-gray-200 dark:hover:bg-gray-700">Workflows</a>
                             </li>
                             </ul>
                         </li>
