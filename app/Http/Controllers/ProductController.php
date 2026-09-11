@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Exports\ProductsExport;
+use App\Imports\ProductImport;
 use App\Models\Branch;
 use App\Models\Category;
 use App\Models\Country;
@@ -17,6 +18,7 @@ use App\Models\Status;
 use App\Models\Workflow;
 use App\Models\WorkflowStep;
 use App\Services\OnlineProductExportDataService;
+use App\Services\ProductService;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\Request;
@@ -191,6 +193,8 @@ class ProductController extends Controller
                 ->pluck('product')
                 ->filter()
                 ->values();
+
+            // dd($exportedProducts);
 
             $this->recordOnlineExportWorkflowActions($request, $exportedProducts);
 
@@ -368,9 +372,8 @@ class ProductController extends Controller
     public function store(Request $request)
     {
         $this->authorize('create', Product::class);
-        $defaultDescriptionMm = self::DEFAULT_DESCRIPTION_MM;
-        $defaultDescriptionEn = self::DEFAULT_DESCRIPTION_EN;
 
+        // Start Validation
         $selectedWorkflowSlug = Workflow::whereKey($request->input('workflow_id'))->value('slug');
         $requiresMainImage = Str::contains(strtolower((string) $selectedWorkflowSlug), 'stand');
         $requiresOnlineDate = Str::contains(strtolower((string) $selectedWorkflowSlug), 'online');
@@ -434,6 +437,11 @@ class ProductController extends Controller
                 },
             ],
         ]);
+        // End Validation
+
+        // Start Product Creat
+        $defaultDescriptionMm = self::DEFAULT_DESCRIPTION_MM;
+        $defaultDescriptionEn = self::DEFAULT_DESCRIPTION_EN;
 
         $user = Auth::user();
         $user_id = $user->id;
@@ -573,6 +581,7 @@ class ProductController extends Controller
                 'message' => 'There is an error in saving product.',
             ]);
         }
+        // End Product Create
 
     }
 
@@ -1000,6 +1009,7 @@ class ProductController extends Controller
         try {
             $oldProductCode = $product->product_code;
             $product->load('specificationValues.specification');
+            $oldStage = $product->stage;
             $oldPrintSnapshot = $this->productPrintSnapshot($product);
             $fromVersion = (int) $product->print_version;
 
@@ -1019,6 +1029,26 @@ class ProductController extends Controller
                     ? Carbon::createFromFormat('Y-m-d', $request->input('online_date'))->startOfMonth()->toDateString()
                     : null,
             ]);
+
+            // Start Image upload by Editor after import
+            if ($product->stage === 'default'
+                && $product->latestWorkflow?->current_step_id === null
+                && $product->latestWorkflow?->status === 'default'
+            ) {
+                $firstWorkflowStep = WorkflowStep::where('workflow_id', $productWorkflow->workflow_id)
+                    ->orderBy('step_no')
+                    ->orderBy('id')
+                    ->firstOrFail();
+
+                $product->update([
+                    'stage' => 'ongoing',
+                ]);
+                $product->latestWorkflow?->update([
+                    'current_step_id' => $firstWorkflowStep->id,
+                    'status' => 'ongoing',
+                ]);
+            }
+            // End Image upload by Editor after import
 
             $product->specificationValues()->delete();
 
@@ -1088,7 +1118,9 @@ class ProductController extends Controller
             $product->refresh()->load('specificationValues.specification');
             $newPrintSnapshot = $this->productPrintSnapshot($product);
 
-            if ($oldPrintSnapshot !== $newPrintSnapshot) {
+            if ($oldPrintSnapshot !== $newPrintSnapshot
+            && $oldStage !== 'default'
+            ) {
                 $product->increment('print_version');
                 $product->refresh();
 
@@ -1358,60 +1390,202 @@ class ProductController extends Controller
         return response()->json(['success' => 'Status Change Successfully']);
     }
 
+    public function cleanDescriptionJson(Request $request)
+    {
+        $validated = $request->validate([
+            'description' => ['required', 'string'],
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $this->parseProductDescription($validated['description']),
+        ]);
+    }
+
+    public function importForm()
+    {
+        $this->authorize('create', Product::class);
+
+        $sampleFailedRecords = [
+            [
+                'row' => 3,
+                'product_code' => '200000309125',
+                'product_name' => 'Insulation Bucket',
+                'workflow' => 'Online Only',
+                'errors' => [
+                    'Online date is required for online workflow.',
+                    'This workflow requires these specifications: Weight, Length, Width, Height, Size.',
+                ],
+            ],
+            [
+                'row' => 7,
+                'product_code' => '2000000167503',
+                'product_name' => 'PVC Ceiling Gypsum Board',
+                'workflow' => 'Stand Only',
+                'errors' => [
+                    'The product code has already been taken.',
+                ],
+            ],
+        ];
+
+        return view('products.import', compact('sampleFailedRecords'));
+    }
+
+    public function import(Request $request)
+    {
+        $this->authorize('create', Product::class);
+
+        $request->validate([
+            'file' => ['required', 'file', 'mimes:xls,xlsx', 'max:5120'],
+        ]);
+
+        ini_set('max_execution_time', '600');
+
+        DB::beginTransaction();
+
+        try {
+            $import = new ProductImport(app(ProductService::class), $request->user());
+            $file = $request->file('file');
+
+            Excel::import($import, $file);
+
+            DB::commit();
+
+            $response = [
+                'success' => true,
+                'message' => $import->importedCount().' products imported successfully.',
+                'import_dashboard' => [
+                    'total' => $import->totalCount(),
+                    'success' => $import->importedCount(),
+                    'fail' => count($import->rowErrors()),
+                ],
+                'failed_records' => $import->rowErrors(),
+            ];
+
+            return response()->json($response);
+        } catch (Exception $e) {
+            DB::rollBack();
+            Log::error($e);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'There is an error in importing product.',
+            ]);
+        }
+    }
+
+    private function parseProductDescription(string $rawDescription): array
+    {
+        $lines = collect(preg_split('/\R/u', str_replace(["\r\n", "\r"], "\n", $rawDescription)))
+            ->map(fn ($line) => $this->cleanDescriptionLine($line))
+            ->filter(fn ($line) => filled($line))
+            ->values();
+
+        $attributes = [];
+        $descriptionLines = [];
+        $isReadingDescription = false;
+
+        foreach ($lines as $line) {
+            $matchesAttribute = preg_match('/^([^:：]{1,80})[:：]\s*(.*)$/u', $line, $matches);
+
+            if ($matchesAttribute && ! $isReadingDescription) {
+                $label = Str::squish($matches[1]);
+                $value = Str::squish($matches[2]);
+
+                if (filled($label) && filled($value)) {
+                    $attributes[Str::snake(Str::lower($label))] = [
+                        'label' => $label,
+                        'value' => $value,
+                    ];
+
+                    continue;
+                }
+            }
+
+            $isReadingDescription = true;
+            $descriptionLines[] = $line;
+        }
+
+        return [
+            'attributes' => $attributes,
+            'description' => collect($descriptionLines)
+                ->map(fn ($line) => Str::squish($line))
+                ->filter(fn ($line) => filled($line))
+                ->implode("\n"),
+            'description_lines' => $descriptionLines,
+        ];
+    }
+
+    private function cleanDescriptionLine(string $line): string
+    {
+        $line = html_entity_decode($line, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $line = str_replace("\xc2\xa0", ' ', $line);
+        $line = preg_replace('/^[\s\p{So}\p{Pd}•●▪▫■□◆◇♦◊]+/u', '', $line) ?? $line;
+
+        return Str::squish($line);
+    }
+
     private function recordOnlineExportWorkflowActions(Request $request, $products): void
     {
-        abort_unless($request->user()?->hasRoles(['Ecommerce Admin']), 403, 'Only Ecommerce Admin can export online products.');
+        abort_unless($request->user()?->hasRoles(['Ecommerce Admin', 'Administrator']), 403, 'Only Ecommerce Admin can export online products.');
 
         DB::transaction(function () use ($request, $products) {
-            foreach ($products as $product) {
-                $productWorkflow = ProductWorkflow::query()
-                    ->where('product_id', $product->id)
-                    ->latest('id')
-                    ->lockForUpdate()
-                    ->first();
+            try {
+                $isAdmin = $request->user()->hasRoles(['Admin', 'Administrator']);
 
-                if (! $productWorkflow || $productWorkflow->status !== 'ongoing') {
-                    continue;
+                foreach ($products as $product) {
+                    $productWorkflow = ProductWorkflow::query()
+                        ->where('product_id', $product->id)
+                        ->latest('id')
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (! $productWorkflow || $productWorkflow->status !== 'ongoing') {
+                        continue;
+                    }
+
+                    $currentStep = WorkflowStep::find($productWorkflow->current_step_id);
+                    $isOnlineWorkflow = Workflow::query()
+                        ->whereKey($productWorkflow->workflow_id)
+                        ->where('slug', 'like', '%online%')
+                        ->exists();
+                    $isExportStep = in_array(Str::lower((string) $currentStep?->action), ['export', 'exported'], true);
+                    $hasStepRole = $isAdmin
+                        || $currentStep
+                        && (
+                            ! $currentStep->role_id
+                            || $request->user()->roles()->whereKey($currentStep->role_id)->exists()
+                        );
+
+                    if (! $isOnlineWorkflow || ! $isExportStep || ! $hasStepRole) {
+                        continue;
+                    }
+
+                    $actionLog = new ProductWorkflowAction;
+                    $actionLog->product_id = $product->id;
+                    $actionLog->product_workflow_id = $productWorkflow->id;
+                    $actionLog->workflow_step_id = $currentStep->id;
+                    $actionLog->user_id = $request->user()->id;
+                    $actionLog->action = $currentStep->action;
+                    $actionLog->comment = 'Exported with Online Product Excel export.';
+                    $actionLog->save();
+
+                    $nextStep = WorkflowStep::query()
+                        ->where('workflow_id', $productWorkflow->workflow_id)
+                        ->where('step_no', '>', $currentStep->step_no)
+                        ->orderBy('step_no')
+                        ->orderBy('id')
+                        ->first();
+
+                    $product->stage = $currentStep->action;
+                    $product->save();
+
+                    $productWorkflow->current_step_id = $nextStep?->id;
+                    $productWorkflow->status = $nextStep ? 'ongoing' : 'completed';
+                    $productWorkflow->save();
                 }
-
-                $currentStep = WorkflowStep::find($productWorkflow->current_step_id);
-                $isOnlineWorkflow = Workflow::query()
-                    ->whereKey($productWorkflow->workflow_id)
-                    ->where('slug', 'like', '%online%')
-                    ->exists();
-                $isExportStep = in_array(Str::lower((string) $currentStep?->action), ['export', 'exported'], true);
-                $hasStepRole = $currentStep
-                    && (
-                        ! $currentStep->role_id
-                        || $request->user()->roles()->whereKey($currentStep->role_id)->exists()
-                    );
-
-                if (! $isOnlineWorkflow || ! $isExportStep || ! $hasStepRole) {
-                    continue;
-                }
-
-                $actionLog = new ProductWorkflowAction;
-                $actionLog->product_id = $product->id;
-                $actionLog->product_workflow_id = $productWorkflow->id;
-                $actionLog->workflow_step_id = $currentStep->id;
-                $actionLog->user_id = $request->user()->id;
-                $actionLog->action = $currentStep->action;
-                $actionLog->comment = 'Exported with Online Product Excel export.';
-                $actionLog->save();
-
-                $nextStep = WorkflowStep::query()
-                    ->where('workflow_id', $productWorkflow->workflow_id)
-                    ->where('step_no', '>', $currentStep->step_no)
-                    ->orderBy('step_no')
-                    ->orderBy('id')
-                    ->first();
-
-                $product->stage = $currentStep->action;
-                $product->save();
-
-                $productWorkflow->current_step_id = $nextStep?->id;
-                $productWorkflow->status = $nextStep ? 'ongoing' : 'completed';
-                $productWorkflow->save();
+            } catch (Exception $e) {
+                Log::info('Export Workflow Exception: '.$e->getMessage());
             }
         });
     }

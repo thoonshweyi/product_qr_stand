@@ -72,7 +72,11 @@
             </p>
         </div>
 
+       
+
         <div class="flex flex-wrap items-center gap-2">
+            
+
             @if ($canUseOnlineBulkActions)
                 <button type="button" id="export-btn" class="inline-flex w-fit items-center justify-center rounded-lg border border-blue-200 bg-white px-4 py-2.5 text-sm font-semibold text-blue-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 focus:outline-none focus:ring-4 focus:ring-blue-100 dark:border-blue-800 dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-blue-900/30 dark:focus:ring-blue-900">
                     <svg class="mr-2 h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
@@ -96,6 +100,10 @@
             @endif
 
         @can('create', App\Models\Product::class)
+            <a href="{{ route('products.import.form') }}" title="Import Excel" aria-label="Import Excel"
+                class="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-blue-200 bg-white text-blue-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50 focus:outline-none focus:ring-4 focus:ring-blue-100 dark:border-blue-800 dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-blue-900/30 dark:focus:ring-blue-900">
+                <i class="fa-solid fa-file-import text-base"></i>
+            </a>
             <a href="{{ route('products.create') }}" class="inline-flex w-fit items-center justify-center rounded-lg bg-primary-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-800 dark:bg-primary-600 dark:hover:bg-primary-700">
                 <svg class="mr-2 h-5 w-5" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" d="M10 5a1 1 0 0 1 1 1v3h3a1 1 0 1 1 0 2h-3v3a1 1 0 1 1-2 0v-3H6a1 1 0 1 1 0-2h3V6a1 1 0 0 1 1-1Z" clip-rule="evenodd"/></svg>
                 Add product
@@ -108,6 +116,26 @@
 @if (session('success'))
     <div class="border-b border-green-200 bg-green-50 px-4 py-3 text-sm font-semibold text-green-700 dark:border-green-900 dark:bg-green-900/20 dark:text-green-300">
         {{ session('success') }}
+    </div>
+@endif
+
+@if ($errors->any())
+    <div class="border-b border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700 dark:border-red-900 dark:bg-red-900/20 dark:text-red-300">
+        {{ $errors->first() }}
+    </div>
+@endif
+
+@if (session('validation_errors'))
+    <div class="border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-900/20 dark:text-amber-300">
+        <p class="font-semibold">Excel import validation failed.</p>
+        <ul class="mt-2 list-disc space-y-1 pl-5">
+            @foreach (collect(session('validation_errors'))->take(5) as $validationError)
+                <li>
+                    Row {{ $validationError['row'] ?? '-' }}:
+                    {{ collect($validationError['errors'] ?? [])->flatten()->implode(' ') }}
+                </li>
+            @endforeach
+        </ul>
     </div>
 @endif
 
@@ -379,7 +407,7 @@
                             @endif
                         </td>
                         @endif
-                        <td class="whitespace-nowrap p-4 text-sm text-gray-600 dark:text-gray-300">{{ $product->category->name }}</td>
+                        <td class="whitespace-nowrap p-4 text-sm text-gray-600 dark:text-gray-300">{{ $product?->category?->name }}</td>
                         <td class="whitespace-nowrap p-4 text-sm text-gray-600 dark:text-gray-300">{{ $product->brand }}</td>
                         <td class="whitespace-nowrap p-4">
                             @php
@@ -626,7 +654,6 @@
             });
         });
         // End change btn
-
 
         // Start export btn
         $('#export-btn').click(function(){
