@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\TileSizeNormalizer;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -42,6 +43,7 @@ class Product extends Model
     // Method 2 Can Action
     protected $appends = [
         'can_action',
+        'normalized_size',
     ];
 
     public function specificationValues()
@@ -100,11 +102,11 @@ class Product extends Model
         ? WorkflowStep::find($productWorkflow->current_step_id)
         : null;
 
-        $isAdmin = request()->user()->hasRoles(['Admin', 'Administrator']);
+        $isAdmin = request()->user()?->hasRoles(['Admin', 'Administrator']);
         $hasStepRole = $currentWorkflowStep
             && (
                 ! $currentWorkflowStep->role_id
-                || request()->user()->roles()->whereKey($currentWorkflowStep->role_id)->exists()
+                || request()->user()?->roles()->whereKey($currentWorkflowStep->role_id)->exists()
             );
 
         $canWorkflowAction = $currentWorkflowStep
@@ -148,6 +150,20 @@ class Product extends Model
             return $query->whereRaw('1 = 0');
         }
 
-        return $query->whereIn('stage', ['checked','finished']);
+        return $query->whereIn('stage', ['checked', 'finished']);
+    }
+
+    public function getNormalizedSizeAttribute()
+    {
+        $sizeValue = $this->relationLoaded('specificationValues')
+            ? $this->specificationValues
+                // ->firstWhere('specification_id', 10)
+                ->firstWhere('slug',"size")
+                ?->value
+            : $this->specificationValues()
+                ->where('specification_id', 10)
+                ->value('value');
+
+        return TileSizeNormalizer::normalize($sizeValue);
     }
 }
