@@ -1,0 +1,22 @@
+{
+    "id": "/catalog/products",
+    "name": "Product Scanner",
+    "short_name": "Product Scan",
+    "start_url": "/catalog/products",
+    "scope": "/catalog/",
+    "display": "standalone",
+    "background_color": "#f9fafb",
+    "theme_color": "#1d4ed8",
+    "icons": [
+        {
+            "src": "/pwa/icon-scan2.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "/pwa/icon-scan2.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        }
+    ]
+}
