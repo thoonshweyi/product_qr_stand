@@ -303,6 +303,7 @@ class ProductService
         };
 
         $productsQuery = Product::with(['country', 'status', 'user'])
+            ->select('products.*')
             ->when($workflowChannel, function ($query) use ($workflowChannel) {
                 $query->whereExists(function ($query) use ($workflowChannel) {
                     $query->selectRaw('1')
@@ -312,7 +313,7 @@ class ProductService
                         ->where('workflows.slug', 'like', '%'.$workflowChannel.'%');
                 });
             })
-            ->when($workflowChannel && ! $hasSearchFilters, function ($query) use ($workflowChannel, $request) {
+            ->when($workflowChannel && ! $hasSearchFilters && $request->user(), function ($query) use ($workflowChannel, $request) {
                 $userId = auth()->id();
                 $isStandViewer = $workflowChannel === 'stand'
                     && $request->user()->hasRoles(['Viewer']);
@@ -438,7 +439,7 @@ class ProductService
             ->pluck('brand');
 
         
-        if(request()->ajax()){
+        if ($request->is('api/*') || $request->expectsJson()) {
             return response()->json([
                 'success' => true,
                 'data'=>$products,
