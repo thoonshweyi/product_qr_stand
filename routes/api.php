@@ -27,4 +27,7 @@ use Illuminate\Support\Facades\Route;
 // });
 
 Route::apiResource("products",ProductController::class,["as"=>"api"]);
+Route::get('/products/workflow/{channel}', [ProductController::class, 'workflowProducts'])
+    ->whereIn('channel', ['stand', 'online'])
+    ->name('products.workflow.index');
 Route::get("/productsdashboard",[ProductController::class,"dashboard"]);

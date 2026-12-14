@@ -25,6 +25,13 @@ class ProductController extends Controller
                 ->productList($request);
     }
 
+    public function workflowProducts(Request $request, string $channel)
+    {
+        abort_unless(in_array($channel, ['stand', 'online'], true), 404);
+
+        return $this->productService->productList($request, $channel);
+    }
+
     /**
      * Store a newly created resource in storage.
      */
