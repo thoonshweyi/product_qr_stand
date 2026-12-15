@@ -653,7 +653,6 @@ class ProductController extends Controller
     public function workflowAction(Request $request, Product $product)
     {
         $this->authorize('edit', $product);
-
         DB::transaction(function () use ($request, $product) {
             $productWorkflow = ProductWorkflow::query()
                 ->where('product_id', $product->id)
@@ -693,10 +692,9 @@ class ProductController extends Controller
             $productWorkflow->status = $nextStep ? 'ongoing' : 'completed';
             $productWorkflow->save();
         });
-
-        return redirect()
-            ->route('products.edit', $product)
-            ->with('success', 'Workflow action completed successfully.');
+        
+        return ($request->return_url ? redirect($request->return_url) : back())
+        ->with('success', 'Workflow action completed successfully.');
     }
 
     public function bulkFinishOnlineProducts(Request $request)
