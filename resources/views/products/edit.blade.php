@@ -87,6 +87,7 @@ $canEditDefault = request()->user()->can('editDefault', $product) ?? false;
     @if ($canWorkflowAction && $currentWorkflowStep)
         <form id="workflow-action-form" action="{{ route('products.workflow.action', $product) }}" method="POST" class="hidden">
             @csrf
+            <input type="hidden" name="return_url" value="{{ url()->previous() }}">
         </form>
     @endif
 
@@ -493,6 +494,8 @@ $canEditDefault = request()->user()->can('editDefault', $product) ?? false;
 
                     <div class="border-t border-gray-200 bg-gray-50 px-5 py-4 dark:border-gray-700 dark:bg-gray-800">
                         <div class="flex flex-col gap-3 sm:flex-row lg:flex-col xl:flex-row">
+                            <input type="hidden" name="return_url" value="{{ url()->previous() }}">
+
                             <a href="{{ route('products.index') }}" class="inline-flex flex-1 items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-100 focus:outline-none focus:ring-4 focus:ring-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600 dark:focus:ring-gray-700">Cancel</a>
                             @if ($canWorkflowAction || $canEditDefault)
                                 <button type="submit" id="update-product-button" class="inline-flex flex-1 items-center justify-center rounded-lg bg-primary-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-800 focus:outline-none focus:ring-4 focus:ring-primary-300 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-primary-600 dark:hover:bg-primary-700 dark:focus:ring-primary-800">
@@ -1120,7 +1123,7 @@ $canEditDefault = request()->user()->can('editDefault', $product) ?? false;
                                     
                                     if(caneditDefault){
                                         setTimeout(() => {                                            
-                                            window.location.href="{{ route('products.index') }}";
+                                            window.location.href = document.querySelector('[name="return_url"]')?.value || "{{ route('products.index') }}";
                                         }, 3000);
                                     }
 
