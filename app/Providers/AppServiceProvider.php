@@ -3,10 +3,14 @@
 namespace App\Providers;
 
 use App\Models\Product;
+use App\Services\Ums\ProductInformationUserAccessChecker;
+use App\Services\Ums\ProductInformationUserLifecycle;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Pro1\UmsIntegration\Contracts\UserAccessChecker;
+use Pro1\UmsIntegration\Contracts\UserLifecycle;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -15,7 +19,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(UserLifecycle::class, ProductInformationUserLifecycle::class);
+        $this->app->bind(UserAccessChecker::class, ProductInformationUserAccessChecker::class);
     }
 
     /**

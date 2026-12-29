@@ -13,6 +13,7 @@ use App\Models\UserBranch;
 use App\Models\UserCategory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
 
 class UsersController extends Controller
 {
@@ -72,13 +73,14 @@ class UsersController extends Controller
             'branch_id' => 'required',
             'department_id' => 'required',
             'password' => 'required',
+            'email' => ['nullable', 'email', 'max:255', Rule::unique(User::class)],
         ]);
 
         // dd("hay");
 
         $user = User::create([
             'name' => $request['name'],
-            'email' => $request['email'],
+            'email' => $request->input('email'),
             'password' => Hash::make($request['password']),
             'employee_id' => $request['employee_id'],
             'branch_id' => $request['branch_id'],
@@ -127,16 +129,16 @@ class UsersController extends Controller
 
     public function update(Request $request, $id)
     {
+        $user = User::findOrFail($id);
+
         $request->validate([
             'name' => 'required',
             'employee_id' => 'required',
             'status_id' => 'required',
             'branch_id' => 'required',
             'department_id' => 'required',
-            // "password"=> "required"
+            'email' => ['nullable', 'email', 'max:255', Rule::unique(User::class)->ignore($user)],
         ]);
-
-        $user = User::findOrFail($id);
 
         $updateData = $request->except('password');
         if ($request->filled('password')) {

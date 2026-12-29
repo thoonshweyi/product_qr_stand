@@ -12,6 +12,9 @@ class User extends Authenticatable
 {
     use HasApiTokens, HasFactory, Notifiable;
 
+    public const STATUS_ACTIVE = 1;
+    public const STATUS_INACTIVE = 2;
+
     /**
      * The attributes that are mass assignable.
      *
@@ -45,6 +48,7 @@ class User extends Authenticatable
      * @var array<string, string>
      */
     protected $casts = [
+        'status_id' => 'integer',
         'email_verified_at' => 'datetime',
         'password' => 'hashed',
     ];

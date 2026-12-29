@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Auth\LoginRequest;
+use App\Models\User;
 use App\Providers\RouteServiceProvider;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -44,6 +44,7 @@ class AuthenticatedSessionController extends Controller
         $credentials = [
             $loginType => $request->input('username'),
             'password' => $request->input('password'),
+            'status_id' => User::STATUS_ACTIVE,
         ];
 
         if (Auth::attempt($credentials, $request->boolean('remember'))) {

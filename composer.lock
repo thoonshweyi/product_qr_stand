@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "7a550367af5083aeb1710192190aef9e",
+    "content-hash": "e71b5cd8123ba243dd8c1b07f912feab",
     "packages": [
         {
             "name": "bacon/bacon-qr-code",
@@ -2994,6 +2994,45 @@
                 }
             ],
             "time": "2024-07-20T21:41:07+00:00"
+        },
+        {
+            "name": "pro1/ums-integration",
+            "version": "dev-master",
+            "source": {
+                "type": "git",
+                "url": "git@github.com:WutYeePhyoPro1/ums-integration.git",
+                "reference": "66fcbf0fc25cefbb9f51fc736f5b579d37551e83"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/WutYeePhyoPro1/ums-integration/zipball/66fcbf0fc25cefbb9f51fc736f5b579d37551e83",
+                "reference": "66fcbf0fc25cefbb9f51fc736f5b579d37551e83",
+                "shasum": ""
+            },
+            "require": {
+                "laravel/framework": "^8.75 || ^9.2 || ^10.0 || ^12.0 || ^13.0",
+                "php": "^8.1"
+            },
+            "default-branch": true,
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "Pro1\\UmsIntegration\\UmsServiceProvider"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Pro1\\UmsIntegration\\": "src/"
+                }
+            },
+            "description": "Shared UMS integration for PRO1 systems",
+            "support": {
+                "source": "https://github.com/WutYeePhyoPro1/ums-integration/tree/master",
+                "issues": "https://github.com/WutYeePhyoPro1/ums-integration/issues"
+            },
+            "time": "2026-11-14T09:27:25+00:00"
         },
         {
             "name": "psr/clock",
@@ -8469,12 +8508,14 @@
     ],
     "aliases": [],
     "minimum-stability": "stable",
-    "stability-flags": [],
+    "stability-flags": {
+        "pro1/ums-integration": 20
+    },
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
         "php": "^8.1"
     },
-    "platform-dev": [],
-    "plugin-api-version": "2.2.0"
+    "platform-dev": {},
+    "plugin-api-version": "2.11.0"
 }
